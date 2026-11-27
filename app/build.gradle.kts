@@ -17,8 +17,8 @@ android {
     applicationId = "in.share.yourview"
     minSdk = 26
     targetSdk = 35
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1.0"
 
     val updateManifestUrl = project.findProperty("UPDATE_MANIFEST_URL")?.toString()
       ?: "https://yourview.in/share/share2yv-version.json"

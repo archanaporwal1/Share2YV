@@ -563,25 +563,24 @@ class BlobDownloaderBridge(
                             order: 2 !important;
                             position: relative !important;
                             left: auto !important;
-                            flex: 0 0 46px !important;
-                            width: 100vw !important;
-                            min-width: 100vw !important;
+                            flex: 0 0 48px !important;
+                            width: 100% !important;
+                            min-width: 0 !important;
                             max-width: 100vw !important;
-                            height: 46px !important;
-                            min-height: 46px !important;
-                            max-height: 46px !important;
+                            height: 48px !important;
+                            min-height: 48px !important;
+                            max-height: 48px !important;
                             display: flex !important;
                             flex-direction: row !important;
                             flex-wrap: nowrap !important;
                             align-items: center !important;
-                            justify-content: space-evenly !important;
-                            padding: 0 6px !important;
+                            justify-content: space-between !important;
+                            padding: 0 8px !important;
                             margin: 0 !important;
                             box-sizing: border-box !important;
                             border: none !important;
                             border-top: 1px solid rgba(128, 128, 128, 0.18) !important;
-                            overflow-x: auto !important;
-                            overflow-y: hidden !important;
+                            overflow: hidden !important;
                             visibility: visible !important;
                             pointer-events: auto !important;
                             z-index: 2 !important;
@@ -592,24 +591,45 @@ class BlobDownloaderBridge(
                             align-items: center !important;
                             height: auto !important;
                             min-height: 0 !important;
-                            max-height: 42px !important;
+                            max-height: 44px !important;
                             width: auto !important;
                             min-width: 0 !important;
+                            max-width: 100% !important;
                             margin-top: 0 !important;
                             margin-bottom: 0 !important;
-                            padding-top: 0 !important;
-                            padding-bottom: 0 !important;
-                            border-right: none !important;
+                            border: none !important;
+                            box-sizing: border-box !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > div {
+                            width: 100% !important;
+                            justify-content: space-between !important;
+                            margin: 0 !important;
+                            padding: 0 !important;
+                            gap: 0 !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > div > div {
+                            margin: 0 !important;
+                            padding: 0 !important;
                             gap: 2px !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] hr {
+                            display: none !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] button,
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] [role="button"] {
                             flex: 0 0 auto !important;
-                            height: 38px !important;
-                            min-height: 38px !important;
-                            max-height: 38px !important;
-                            margin: 0 2px !important;
-                            padding: 4px !important;
+                            width: 34px !important;
+                            min-width: 34px !important;
+                            max-width: 34px !important;
+                            height: 34px !important;
+                            min-height: 34px !important;
+                            max-height: 34px !important;
+                            margin: 0 !important;
+                            padding: 2px !important;
+                            display: flex !important;
+                            align-items: center !important;
+                            justify-content: center !important;
+                            box-sizing: border-box !important;
                         }
                         /* Active Chat Screen (100% full-width conversation like WhatsApp mobile) */
                         html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-shell="1"] {
@@ -833,19 +853,25 @@ class BlobDownloaderBridge(
                                 setRoleAttr(mainCol, 'main');
                             }
 
-                            var sideLeft = sideCol.getBoundingClientRect().left;
                             var children = shell.children;
+                            var bestNav = null;
+                            var bestNavScore = 0;
                             for (var k = 0; k < children.length; k++) {
-                                var child = children[k];
+                                var cand = children[k];
+                                if (cand === sideCol || cand === mainCol) continue;
+                                if (cand.querySelector && cand.querySelector('#main')) continue;
+                                var btnCount = cand.querySelectorAll ? cand.querySelectorAll('button, [role="button"], [role="tab"]').length : 0;
+                                var hasHeader = cand.tagName === 'HEADER' || (cand.querySelector && !!cand.querySelector('header'));
+                                var score = (cand.tagName === 'HEADER' ? 100 : (hasHeader ? 50 : 0)) + btnCount;
+                                if ((hasHeader || btnCount >= 3) && score > bestNavScore) {
+                                    bestNav = cand;
+                                    bestNavScore = score;
+                                }
+                            }
+                            for (var m = 0; m < children.length; m++) {
+                                var child = children[m];
                                 if (child === sideCol || child === mainCol) continue;
-                                var role = child.getAttribute('data-yv-role');
-                                if (role === 'nav' || role === 'splash') continue;
-                                var cRect = child.getBoundingClientRect();
-                                var isLeftRail = (child.tagName === 'HEADER' ||
-                                    (cRect.width > 0 && cRect.width <= 110) ||
-                                    (sideLeft >= -10 && cRect.left < sideLeft)) &&
-                                    !child.querySelector('#main');
-                                setRoleAttr(child, isLeftRail ? 'nav' : 'splash');
+                                setRoleAttr(child, child === bestNav ? 'nav' : 'splash');
                             }
 
                             tagWindowsDownloadPromo(sideCol, paneSide);

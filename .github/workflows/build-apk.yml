@@ -59,8 +59,13 @@ jobs:
 
       - name: Generate version.json manifest for in-app auto-updater
         id: manifest
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python3 injector.py ci-manifest --repo "${{ github.repository }}" --notes "${{ inputs.release_notes || 'New Share2YV update available.' }}"
+          python3 injector.py ci-manifest \
+            --auto-increment \
+            --repo "${{ github.repository }}" \
+            --notes "${{ inputs.release_notes || 'New Share2YV update available.' }}"
 
       - name: Decode Base64 Release Keystore from GitHub Secrets
         env:
@@ -113,17 +118,19 @@ jobs:
             ${{ steps.stage.outputs.versioned_apk }}
             dist/version.json
 
-      - name: Publish GitHub Release (Auto-Update Endpoint + Tester APK)
+      - name: Publish GitHub Release (Preserves All Versions + Auto-Update Endpoint)
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v${{ steps.manifest.outputs.version_name }}-b${{ steps.manifest.outputs.version_code }}
-          name: Share2YV v${{ steps.manifest.outputs.version_name }}
+          tag_name: ${{ steps.manifest.outputs.tag_name }}
+          name: Share2YV v${{ steps.manifest.outputs.version_name }} (Build ${{ steps.manifest.outputs.version_code }})
           body: |
             Signed release build for **Share2YV** (`in.share.yourview`)
             - **Version:** `${{ steps.manifest.outputs.version_name }}` (`versionCode: ${{ steps.manifest.outputs.version_code }}`)
             - **Direct Tester APK:** Download `Share2YV-v${{ steps.manifest.outputs.version_name }}-signed.apk` below.
-            - **In-App Auto-Updater:** Automatically serves `version.json` and `Share2YV-release.apk`.
+            - **In-App Auto-Updater:** Automatically serves `version.json` and versioned APK assets without overwriting older releases.
           make_latest: true
+          overwrite_files: false
+          fail_on_unmatched_files: true
           files: |
             dist/Share2YV-release.apk
             ${{ steps.stage.outputs.versioned_apk }}

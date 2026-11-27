@@ -23,6 +23,9 @@ import subprocess
 import sys
 from pathlib import Path
 
+import urllib.error
+import urllib.request
+
 ROOT_DIR = Path(__file__).resolve().parent
 APP_GRADLE_PATH = ROOT_DIR / "app" / "build.gradle.kts"
 VERSION_JSON_PATH = ROOT_DIR / "version.json"
@@ -47,11 +50,19 @@ def write_gradle_version(new_code: int, new_name: str) -> None:
     APP_GRADLE_PATH.write_text(updated, encoding="utf-8")
 
 
-def compute_next_version_name(current: str, part: str) -> str:
-    parts = [int(p) for p in re.findall(r"\d+", current)]
+def parse_semver(version_str: str) -> tuple[int, int, int]:
+    parts = [int(p) for p in re.findall(r"\d+", version_str)]
     while len(parts) < 3:
         parts.append(0)
-    major, minor, patch = parts[0], parts[1], parts[2]
+    return parts[0], parts[1], parts[2]
+
+
+def format_semver(ver_tuple: tuple[int, int, int]) -> str:
+    return f"{ver_tuple[0]}.{ver_tuple[1]}.{ver_tuple[2]}"
+
+
+def compute_next_version_name(current: str, part: str) -> str:
+    major, minor, patch = parse_semver(current)
     if part == "major":
         return f"{major + 1}.0.0"
     if part == "minor":
@@ -59,10 +70,61 @@ def compute_next_version_name(current: str, part: str) -> str:
     return f"{major}.{minor}.{patch + 1}"
 
 
-def build_apk_url(repo: str | None) -> str:
+def make_tag_name(version_name: str, version_code: int) -> str:
+    return f"v{version_name}-b{version_code}"
+
+
+def build_apk_url(repo: str | None, version_name: str | None = None, tag_name: str | None = None) -> str:
     if repo:
-        return f"https://github.com/{repo.strip('/')}/releases/latest/download/Share2YV-release.apk"
+        clean_repo = repo.strip("/")
+        if tag_name and version_name:
+            return f"https://github.com/{clean_repo}/releases/download/{tag_name}/Share2YV-v{version_name}-signed.apk"
+        return f"https://github.com/{clean_repo}/releases/latest/download/Share2YV-release.apk"
     return "https://yourview.in/share/Share2YV-release.apk"
+
+
+def fetch_github_releases_state(repo: str, token: str | None) -> tuple[set[str], int, tuple[int, int, int]]:
+    """Return (existing_tags, max_published_code, max_published_semver) from GitHub Releases/Tags."""
+    existing_tags: set[str] = set()
+    max_code = 0
+    max_semver = (0, 0, 0)
+    clean_repo = repo.strip("/")
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "Share2YV-Release-Injector",
+    }
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+
+    for endpoint in ("releases", "tags"):
+        url = f"https://api.github.com/repos/{clean_repo}/{endpoint}?per_page=100"
+        req = urllib.request.Request(url, headers=headers, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                payload = json.loads(resp.read().decode("utf-8"))
+        except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, json.JSONDecodeError) as exc:
+            print(f"Warning: could not query GitHub {endpoint} for {clean_repo}: {exc}", file=sys.stderr)
+            continue
+
+        if not isinstance(payload, list):
+            continue
+        for item in payload:
+            tag = item.get("tag_name") if endpoint == "releases" else item.get("name")
+            if not tag or not isinstance(tag, str):
+                continue
+            existing_tags.add(tag)
+            rel_match = re.match(r"^v(\d+\.\d+(?:\.\d+)?)(?:-b(\d+))?$", tag)
+            if not rel_match:
+                continue
+            ver_part = rel_match.group(1)
+            code_part = rel_match.group(2)
+            if code_part:
+                max_code = max(max_code, int(code_part))
+            parsed = parse_semver(ver_part)
+            if parsed > max_semver:
+                max_semver = parsed
+
+    return existing_tags, max_code, max_semver
 
 
 def write_version_manifest(
@@ -71,11 +133,14 @@ def write_version_manifest(
     repo: str | None,
     notes: str,
     mandatory: bool,
+    tag_name: str | None = None,
 ) -> Path:
+    resolved_tag = tag_name or make_tag_name(version_name, version_code)
     manifest = {
         "versionCode": version_code,
         "versionName": version_name,
-        "apkUrl": build_apk_url(repo),
+        "tagName": resolved_tag,
+        "apkUrl": build_apk_url(repo, version_name=version_name, tag_name=resolved_tag),
         "releaseNotes": notes,
         "mandatory": mandatory,
         "publishedAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -147,12 +212,14 @@ def cmd_bump(args: argparse.Namespace) -> int:
 
     write_gradle_version(new_code, new_name)
     repo = args.repo or os.environ.get("GITHUB_REPOSITORY")
+    tag_name = make_tag_name(new_name, new_code)
     manifest_path = write_version_manifest(
         version_code=new_code,
         version_name=new_name,
         repo=repo,
         notes=args.notes,
         mandatory=args.mandatory,
+        tag_name=tag_name,
     )
 
     print(f"Updated app/build.gradle.kts: {current_name} ({current_code}) -> {new_name} ({new_code})")
@@ -163,20 +230,41 @@ def cmd_bump(args: argparse.Namespace) -> int:
 def cmd_ci_manifest(args: argparse.Namespace) -> int:
     code, name = read_gradle_version()
     repo = args.repo or os.environ.get("GITHUB_REPOSITORY")
+    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+
+    if args.auto_increment and repo:
+        existing_tags, max_code, max_semver = fetch_github_releases_state(repo, token)
+        current_semver = parse_semver(name)
+        candidate_tag = make_tag_name(name, code)
+
+        if code <= max_code or candidate_tag in existing_tags or current_semver <= max_semver:
+            new_code = max(code, max_code) + 1
+            base_semver = max(current_semver, max_semver)
+            new_name = compute_next_version_name(format_semver(base_semver), args.bump_part)
+            while make_tag_name(new_name, new_code) in existing_tags:
+                new_code += 1
+                new_name = compute_next_version_name(new_name, "patch")
+            write_gradle_version(new_code, new_name)
+            print(f"Auto-incremented release version: {name} ({code}) -> {new_name} ({new_code})")
+            code, name = new_code, new_name
+
+    tag_name = make_tag_name(name, code)
     manifest_path = write_version_manifest(
         version_code=code,
         version_name=name,
         repo=repo,
         notes=args.notes,
         mandatory=args.mandatory,
+        tag_name=tag_name,
     )
-    print(f"Generated CI manifest {manifest_path} for Share2YV v{name} (versionCode={code})")
+    print(f"Generated CI manifest {manifest_path} for Share2YV {tag_name} (versionCode={code})")
 
     github_output = os.environ.get("GITHUB_OUTPUT")
     if github_output:
         with open(github_output, "a", encoding="utf-8") as fh:
             fh.write(f"version_code={code}\n")
             fh.write(f"version_name={name}\n")
+            fh.write(f"tag_name={tag_name}\n")
     return 0
 
 
@@ -204,6 +292,12 @@ def build_parser() -> argparse.ArgumentParser:
     p_ci.add_argument("--repo", default="", help="GitHub repository (owner/name)")
     p_ci.add_argument("--notes", default="New Share2YV signed release available.")
     p_ci.add_argument("--mandatory", action="store_true")
+    p_ci.add_argument(
+        "--auto-increment",
+        action="store_true",
+        help="Ensure versionCode and versionName exceed existing GitHub Releases so APKs are never overwritten",
+    )
+    p_ci.add_argument("--bump-part", choices=["patch", "minor", "major"], default="patch")
     p_ci.set_defaults(func=cmd_ci_manifest)
 
     return parser

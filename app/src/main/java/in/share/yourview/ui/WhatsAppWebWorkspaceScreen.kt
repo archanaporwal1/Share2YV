@@ -1,0 +1,747 @@
+package `in`.share.yourview.ui
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.graphics.Bitmap
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.ServiceWorkerController
+import android.webkit.URLUtil
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.FitScreen
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.UploadFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import `in`.share.yourview.R
+import `in`.share.yourview.ui.theme.YvBackground
+import `in`.share.yourview.ui.theme.YvBorder
+import `in`.share.yourview.ui.theme.YvInk
+import `in`.share.yourview.ui.theme.YvMuted
+import `in`.share.yourview.ui.theme.YvPrimary
+import `in`.share.yourview.ui.theme.YvPrimaryDark
+import `in`.share.yourview.ui.theme.YvSoftAccent
+import `in`.share.yourview.ui.theme.YvSurface
+import `in`.share.yourview.ui.theme.YvWarningBg
+import `in`.share.yourview.ui.theme.YvWarningInk
+import `in`.share.yourview.webview.BlobDownloaderBridge
+import `in`.share.yourview.webview.WhatsAppBlobCapture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+
+private const val WHATSAPP_WEB_URL = "https://web.whatsapp.com"
+
+/**
+ * Holds live isolated WebView instances across Compose tab switches so WhatsApp Web
+ * encrypted message syncing, IndexedDB sessions, and open chats never reload or stall
+ * when the user switches to the "Send to Desktop" tab.
+ */
+class WhatsAppWebSessionPool(context: Context) {
+    private val appContext = context.applicationContext
+    val multiProfileSupported: Boolean =
+        WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+
+    val webViews = mutableStateMapOf<Int, WebView>()
+    val loadingStates = mutableStateMapOf<Int, Boolean>()
+    val canGoBackStates = mutableStateMapOf<Int, Boolean>()
+    val hasOpenChatStates = mutableStateMapOf<Int, Boolean>()
+    val showingChatListStates = mutableStateMapOf<Int, Boolean>()
+    val initializedAccounts = mutableStateMapOf(1 to true)
+
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .build()
+
+    var currentAutoFit: Boolean = true
+    var currentOnBlobCaptured: (WhatsAppBlobCapture) -> Unit = {}
+    var currentOnError: (String) -> Unit = {}
+
+    init {
+        runCatching {
+            val swSettings = ServiceWorkerController.getInstance().serviceWorkerWebSettings
+            swSettings.allowContentAccess = true
+            swSettings.allowFileAccess = true
+            swSettings.blockNetworkLoads = false
+            swSettings.cacheMode = WebSettings.LOAD_DEFAULT
+        }
+    }
+
+    fun getOrCreateWebView(
+        slot: Int,
+        autoFitScreen: Boolean,
+        coroutineScope: CoroutineScope
+    ): WebView {
+        webViews[slot]?.let { existing ->
+            (existing.parent as? ViewGroup)?.removeView(existing)
+            existing.onResume()
+            existing.resumeTimers()
+            return existing
+        }
+        return createIsolatedWhatsAppWebView(
+            context = appContext,
+            accountSlot = slot,
+            multiProfileSupported = multiProfileSupported,
+            autoFitScreen = autoFitScreen,
+            onLoadingChanged = { loadingStates[slot] = it },
+            onCanGoBackChanged = { canGoBackStates[slot] = it },
+            onChatPaneStateChanged = { hasOpenChat, showingChatList ->
+                hasOpenChatStates[slot] = hasOpenChat
+                showingChatListStates[slot] = showingChatList
+            },
+            onBlobCaptured = { capture -> currentOnBlobCaptured(capture) },
+            onHttpDownload = { url, userAgent, contentDisposition, mimeType ->
+                coroutineScope.launch {
+                    downloadDirectUrlToBridge(
+                        context = appContext,
+                        httpClient = httpClient,
+                        accountSlot = slot,
+                        url = url,
+                        userAgent = userAgent,
+                        contentDisposition = contentDisposition,
+                        mimeType = mimeType,
+                        onCaptured = { capture -> currentOnBlobCaptured(capture) },
+                        onError = { err -> currentOnError(err) }
+                    )
+                }
+            },
+            onError = { err -> currentOnError(err) }
+        ).also { created ->
+            webViews[slot] = created
+        }
+    }
+
+    fun destroyAll() {
+        runCatching { CookieManager.getInstance().flush() }
+        webViews.values.forEach { wv ->
+            (wv.parent as? ViewGroup)?.removeView(wv)
+            wv.stopLoading()
+            wv.destroy()
+        }
+        webViews.clear()
+    }
+}
+
+@Composable
+fun WhatsAppWebWorkspaceScreen(
+    sessionPool: WhatsAppWebSessionPool,
+    activePin: String,
+    stagedCaptureCount: Int,
+    onOpenCaptureBatchSheet: () -> Unit,
+    onBlobCaptured: (WhatsAppBlobCapture) -> Unit,
+    onError: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val coroutineScope = rememberCoroutineScope()
+
+    var selectedAccount by rememberSaveable { mutableIntStateOf(1) }
+    var autoFitScreen by rememberSaveable { mutableStateOf(true) }
+
+    sessionPool.currentAutoFit = autoFitScreen
+    sessionPool.currentOnBlobCaptured = onBlobCaptured
+    sessionPool.currentOnError = onError
+
+    val activeHasOpenChat = sessionPool.hasOpenChatStates[selectedAccount] == true
+    val activeShowingList = sessionPool.showingChatListStates[selectedAccount] == true
+    val activeCanGoBack = sessionPool.canGoBackStates[selectedAccount] == true
+
+    BackHandler(enabled = (autoFitScreen && activeHasOpenChat && !activeShowingList) || activeCanGoBack) {
+        if (autoFitScreen && activeHasOpenChat && !activeShowingList) {
+            sessionPool.webViews[selectedAccount]?.evaluateJavascript(
+                BlobDownloaderBridge.buildShowChatListScript(),
+                null
+            )
+        } else {
+            sessionPool.webViews[selectedAccount]?.goBack()
+        }
+    }
+
+    LaunchedEffect(autoFitScreen, selectedAccount) {
+        sessionPool.webViews[selectedAccount]?.let { wv ->
+            wv.onResume()
+            wv.resumeTimers()
+            wv.settings.loadWithOverviewMode = !autoFitScreen
+            wv.evaluateJavascript(BlobDownloaderBridge.buildResponsiveModeScript(autoFitScreen), null)
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(YvBackground)
+    ) {
+        // Editorial Workspace Header
+        Surface(
+            color = YvSurface,
+            border = BorderStroke(1.dp, YvBorder)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (autoFitScreen && activeHasOpenChat && !activeShowingList) {
+                            Surface(
+                                modifier = Modifier
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        sessionPool.webViews[selectedAccount]?.evaluateJavascript(
+                                            BlobDownloaderBridge.buildShowChatListScript(),
+                                            null
+                                        )
+                                    }
+                                    .testTag("wa_chats_back_chip"),
+                                shape = RoundedCornerShape(6.dp),
+                                color = YvSoftAccent,
+                                border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.35f))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = stringResource(R.string.wa_chats_back),
+                                        tint = YvPrimaryDark,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = stringResource(R.string.wa_chats_back),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = YvPrimaryDark
+                                    )
+                                }
+                            }
+                        } else {
+                            Image(
+                                painter = painterResource(id = R.drawable.ic_yv_logo),
+                                contentDescription = stringResource(R.string.app_name),
+                                modifier = Modifier
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(6.dp))
+                            )
+                        }
+
+                        Column {
+                            Text(
+                                text = stringResource(R.string.nav_whatsapp_web),
+                                style = MaterialTheme.typography.titleLarge,
+                                color = YvInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (activePin.isNotBlank()) {
+                                    "Bridge target: $activePin"
+                                } else {
+                                    "Pair Desktop PIN to enable upload"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (activePin.isNotBlank()) YvPrimary else YvMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier
+                                .height(40.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    sessionPool.webViews[selectedAccount]?.evaluateJavascript(
+                                        BlobDownloaderBridge.buildScanChatMediaScript(),
+                                        null
+                                    )
+                                }
+                                .testTag("wa_grab_chat_files_button"),
+                            shape = RoundedCornerShape(6.dp),
+                            color = YvSoftAccent,
+                            border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.35f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.CollectionsBookmark,
+                                    contentDescription = null,
+                                    tint = YvPrimaryDark,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = stringResource(R.string.wa_grab_chat_media),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = YvPrimaryDark
+                                )
+                            }
+                        }
+
+                        IconButton(
+                            onClick = { autoFitScreen = !autoFitScreen },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("wa_screen_fit_toggle")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FitScreen,
+                                contentDescription = if (autoFitScreen) {
+                                    stringResource(R.string.wa_fit_auto)
+                                } else {
+                                    stringResource(R.string.wa_fit_wide)
+                                },
+                                tint = if (autoFitScreen) YvPrimary else YvMuted
+                            )
+                        }
+
+                        IconButton(
+                            onClick = { sessionPool.webViews[selectedAccount]?.reload() },
+                            modifier = Modifier
+                                .size(42.dp)
+                                .testTag("wa_reload_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Refresh,
+                                contentDescription = stringResource(R.string.wa_reload_desc)
+                            )
+                        }
+                    }
+                }
+
+                // Segmented Account Chips (Account 1, Account 2, Account 3)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(
+                        1 to stringResource(R.string.wa_account_1),
+                        2 to stringResource(R.string.wa_account_2),
+                        3 to stringResource(R.string.wa_account_3)
+                    ).forEach { (slot, label) ->
+                        val isSelected = selectedAccount == slot
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable {
+                                    sessionPool.initializedAccounts[slot] = true
+                                    selectedAccount = slot
+                                }
+                                .testTag("wa_account_chip_$slot"),
+                            shape = RoundedCornerShape(6.dp),
+                            color = if (isSelected) YvPrimary else YvBackground,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) YvPrimaryDark else YvBorder
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            when {
+                                                isSelected -> Color.White
+                                                sessionPool.initializedAccounts[slot] == true -> YvPrimary
+                                                else -> YvMuted.copy(alpha = 0.4f)
+                                            }
+                                        )
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (isSelected) Color.White else YvInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Compact Isolation & Fit Indicator
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = if (sessionPool.multiProfileSupported) YvSoftAccent else YvWarningBg,
+                    border = BorderStroke(
+                        1.dp,
+                        if (sessionPool.multiProfileSupported) YvPrimary.copy(alpha = 0.25f) else YvWarningInk.copy(alpha = 0.3f)
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Lock,
+                            contentDescription = null,
+                            tint = if (sessionPool.multiProfileSupported) YvPrimaryDark else YvWarningInk,
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = if (sessionPool.multiProfileSupported) {
+                                "${stringResource(R.string.wa_isolation_notice)} · Profile #$selectedAccount · ${if (autoFitScreen) stringResource(R.string.wa_fit_auto) else stringResource(R.string.wa_fit_wide)}"
+                            } else {
+                                stringResource(R.string.wa_legacy_profile_notice)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (sessionPool.multiProfileSupported) YvPrimaryDark else YvWarningInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        if (sessionPool.loadingStates[selectedAccount] == true) {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                color = YvPrimary,
+                trackColor = YvSoftAccent
+            )
+        }
+
+        // Container keeping initialized isolated WebViews mounted and syncing
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            listOf(1, 2, 3).forEach { slot ->
+                if (sessionPool.initializedAccounts[slot] == true) {
+                    key(slot) {
+                        val isVisible = selectedAccount == slot
+                        AndroidView(
+                            modifier = Modifier.fillMaxSize(),
+                            factory = {
+                                sessionPool.getOrCreateWebView(
+                                    slot = slot,
+                                    autoFitScreen = autoFitScreen,
+                                    coroutineScope = coroutineScope
+                                )
+                            },
+                            update = { wv ->
+                                wv.visibility = if (isVisible) View.VISIBLE else View.GONE
+                            }
+                        )
+                    }
+                }
+            }
+
+            if (stagedCaptureCount > 0) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(14.dp)
+                        .fillMaxWidth()
+                        .testTag("wa_staged_batch_tray"),
+                    shape = RoundedCornerShape(8.dp),
+                    color = YvInk,
+                    border = BorderStroke(1.dp, YvPrimary),
+                    shadowElevation = 6.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.UploadFile,
+                                contentDescription = null,
+                                tint = Color(0xFFE7C278),
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "$stagedCaptureCount file(s) staged for ${activePin.ifBlank { "Laptop" }}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        Button(
+                            onClick = onOpenCaptureBatchSheet,
+                            modifier = Modifier.height(40.dp),
+                            shape = RoundedCornerShape(6.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
+                        ) {
+                            Text("Review & Send")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun buildMatchedDesktopChromeUserAgent(context: Context): String {
+    val pkg = WebViewCompat.getCurrentWebViewPackage(context)
+    val major = pkg?.versionName?.substringBefore('.')?.toIntOrNull() ?: 131
+    return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+private fun createIsolatedWhatsAppWebView(
+    context: Context,
+    accountSlot: Int,
+    multiProfileSupported: Boolean,
+    autoFitScreen: Boolean,
+    onLoadingChanged: (Boolean) -> Unit,
+    onCanGoBackChanged: (Boolean) -> Unit,
+    onChatPaneStateChanged: (hasOpenChat: Boolean, showingChatList: Boolean) -> Unit,
+    onBlobCaptured: (WhatsAppBlobCapture) -> Unit,
+    onHttpDownload: (String, String, String, String) -> Unit,
+    onError: (String) -> Unit
+): WebView {
+    val webView = WebView(context).apply {
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT
+        )
+    }
+
+    if (multiProfileSupported) {
+        val profileName = "wa_account_$accountSlot"
+        ProfileStore.getInstance().getOrCreateProfile(profileName)
+        WebViewCompat.setProfile(webView, profileName)
+    }
+
+    val cookieManager = if (multiProfileSupported && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        ProfileStore.getInstance().getProfile("wa_account_$accountSlot")?.cookieManager
+            ?: CookieManager.getInstance()
+    } else {
+        CookieManager.getInstance()
+    }
+    cookieManager.setAcceptCookie(true)
+    cookieManager.setAcceptThirdPartyCookies(webView, true)
+
+    val desktopUa = buildMatchedDesktopChromeUserAgent(context)
+
+    webView.settings.apply {
+        javaScriptEnabled = true
+        domStorageEnabled = true
+        databaseEnabled = true
+        allowFileAccess = true
+        allowContentAccess = true
+        javaScriptCanOpenWindowsAutomatically = true
+        mediaPlaybackRequiresUserGesture = false
+        cacheMode = WebSettings.LOAD_DEFAULT
+        userAgentString = desktopUa
+        useWideViewPort = true
+        loadWithOverviewMode = !autoFitScreen
+        layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
+        builtInZoomControls = true
+        displayZoomControls = false
+        setSupportMultipleWindows(false)
+        mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+    }
+
+    val bridge = BlobDownloaderBridge(
+        context = context.applicationContext,
+        accountIndex = accountSlot,
+        onCaptured = onBlobCaptured,
+        onChatPaneStateChanged = onChatPaneStateChanged,
+        onError = onError
+    )
+    webView.addJavascriptInterface(bridge, BlobDownloaderBridge.JS_INTERFACE_NAME)
+
+    webView.webChromeClient = WebChromeClient()
+    webView.webViewClient = object : WebViewClient() {
+        override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
+            onLoadingChanged(true)
+            onCanGoBackChanged(view?.canGoBack() == true)
+        }
+
+        override fun onPageFinished(view: WebView?, url: String?) {
+            onLoadingChanged(false)
+            onCanGoBackChanged(view?.canGoBack() == true)
+            cookieManager.flush()
+            view?.evaluateJavascript(BlobDownloaderBridge.BRIDGE_JS_SCRIPT, null)
+            view?.evaluateJavascript(BlobDownloaderBridge.buildResponsiveModeScript(autoFitScreen), null)
+        }
+
+        override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+            val url = request?.url?.toString().orEmpty()
+            if (url.startsWith("blob:", ignoreCase = true)) {
+                view?.evaluateJavascript(BlobDownloaderBridge.BRIDGE_JS_SCRIPT, null)
+                view?.evaluateJavascript(BlobDownloaderBridge.buildBridgeCallForUrl(url, null, null), null)
+                return true
+            }
+            return false
+        }
+    }
+
+    webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+        val guessedName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+        if (url.startsWith("blob:", ignoreCase = true)) {
+            webView.evaluateJavascript(BlobDownloaderBridge.BRIDGE_JS_SCRIPT, null)
+            webView.evaluateJavascript(
+                BlobDownloaderBridge.buildBridgeCallForUrl(url, guessedName, mimeType),
+                null
+            )
+        } else if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
+            onHttpDownload(url, userAgent.ifBlank { desktopUa }, contentDisposition, mimeType)
+        } else {
+            onError("Unsupported download URL scheme.")
+        }
+    }
+
+    webView.loadUrl(WHATSAPP_WEB_URL)
+    return webView
+}
+
+private suspend fun downloadDirectUrlToBridge(
+    context: Context,
+    httpClient: OkHttpClient,
+    accountSlot: Int,
+    url: String,
+    userAgent: String,
+    contentDisposition: String,
+    mimeType: String,
+    onCaptured: (WhatsAppBlobCapture) -> Unit,
+    onError: (String) -> Unit
+) = withContext(Dispatchers.IO) {
+    val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
+    val dir = File(context.cacheDir, "wa_blobs").apply { mkdirs() }
+    val destFile = File(dir, "${UUID.randomUUID()}_$fileName")
+    val cookies = CookieManager.getInstance().getCookie(url).orEmpty()
+
+    val request = Request.Builder()
+        .url(url)
+        .header("User-Agent", userAgent)
+        .apply {
+            if (cookies.isNotBlank()) header("Cookie", cookies)
+        }
+        .build()
+
+    runCatching {
+        httpClient.newCall(request).execute().use { resp ->
+            if (!resp.isSuccessful) error("HTTP ${resp.code}")
+            val body = resp.body ?: error("Empty download response")
+            body.byteStream().use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output)
+                }
+            }
+        }
+        val capture = WhatsAppBlobCapture(
+            accountIndex = accountSlot,
+            fileName = fileName,
+            mimeType = mimeType.ifBlank { "application/octet-stream" },
+            sizeBytes = destFile.length(),
+            localFilePath = destFile.absolutePath
+        )
+        withContext(Dispatchers.Main) {
+            onCaptured(capture)
+        }
+    }.onFailure { err ->
+        destFile.delete()
+        withContext(Dispatchers.Main) {
+            onError("WhatsApp download capture failed: ${err.localizedMessage}")
+        }
+    }
+}

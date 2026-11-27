@@ -1,0 +1,389 @@
+package `in`.share.yourview
+
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CloudUpload
+import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.outlined.CloudUpload
+import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.VerticalDivider
+import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
+import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
+import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import `in`.share.yourview.ui.WhatsAppWebSessionPool
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import `in`.share.yourview.ui.QrScannerScreen
+import `in`.share.yourview.ui.SendToDesktopScreen
+import `in`.share.yourview.ui.ShareReviewBottomSheet
+import `in`.share.yourview.ui.UpdateAvailableDialog
+import `in`.share.yourview.ui.WhatsAppBlobBottomSheet
+import `in`.share.yourview.ui.WhatsAppWebWorkspaceScreen
+import `in`.share.yourview.ui.theme.Share2YVTheme
+import `in`.share.yourview.ui.theme.YvBorder
+import `in`.share.yourview.ui.theme.YvInk
+import `in`.share.yourview.ui.theme.YvMuted
+import `in`.share.yourview.ui.theme.YvPrimary
+import `in`.share.yourview.ui.theme.YvPrimaryDark
+import `in`.share.yourview.ui.theme.YvSoftAccent
+import `in`.share.yourview.ui.theme.YvSurface
+import kotlinx.serialization.Serializable
+
+@Serializable
+data object SendToDesktopRoute
+
+@Serializable
+data object WhatsAppWebRoute
+
+@Serializable
+data object QrScannerRoute
+
+class MainActivity : ComponentActivity() {
+
+    private val shareViewModel: ShareViewModel by viewModels()
+
+    @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+
+        setContent {
+            val windowSize = calculateWindowSizeClass(this)
+            Share2YVTheme {
+                Share2YVAppShell(
+                    viewModel = shareViewModel,
+                    useNavRail = windowSize.widthSizeClass != WindowWidthSizeClass.Compact
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Share2YVAppShell(
+    viewModel: ShareViewModel,
+    useNavRail: Boolean
+) {
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentDestination = backStackEntry?.destination
+    val context = LocalContext.current
+
+    val whatsAppSessionPool = remember(context) { WhatsAppWebSessionPool(context) }
+    DisposableEffect(whatsAppSessionPool) {
+        onDispose { whatsAppSessionPool.destroyAll() }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(uiState.transferHistory.size) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            uiState.transferHistory.isNotEmpty() &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    LaunchedEffect(uiState.snackbarMessage) {
+        val msg = uiState.snackbarMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(msg)
+        viewModel.consumeSnackbar()
+    }
+
+    val isScannerOpen = currentDestination?.hasRoute<QrScannerRoute>() == true
+    val onSendSelected = currentDestination?.hasRoute<SendToDesktopRoute>() == true
+    val onWhatsAppSelected = currentDestination?.hasRoute<WhatsAppWebRoute>() == true
+
+    fun navigateTopLevel(route: Any) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) {
+                saveState = true
+            }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    Scaffold(
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = {
+            SnackbarHost(hostState = snackbarHostState) { data ->
+                Snackbar(
+                    snackbarData = data,
+                    containerColor = YvInk,
+                    contentColor = YvSurface,
+                    shape = RoundedCornerShape(6.dp)
+                )
+            }
+        },
+        bottomBar = {
+            if (!useNavRail && !isScannerOpen) {
+                Column {
+                    HorizontalDivider(color = YvBorder, thickness = 1.dp)
+                    NavigationBar(
+                        containerColor = YvSurface,
+                        tonalElevation = 0.dp
+                    ) {
+                        NavigationBarItem(
+                            selected = onSendSelected,
+                            onClick = { navigateTopLevel(SendToDesktopRoute) },
+                            modifier = Modifier.testTag("nav_send_to_desktop"),
+                            icon = {
+                                Icon(
+                                    imageVector = if (onSendSelected) Icons.Filled.CloudUpload else Icons.Outlined.CloudUpload,
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_send_to_desktop)) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = YvPrimaryDark,
+                                selectedTextColor = YvPrimaryDark,
+                                indicatorColor = YvSoftAccent,
+                                unselectedIconColor = YvMuted,
+                                unselectedTextColor = YvMuted
+                            )
+                        )
+                        NavigationBarItem(
+                            selected = onWhatsAppSelected,
+                            onClick = { navigateTopLevel(WhatsAppWebRoute) },
+                            modifier = Modifier.testTag("nav_whatsapp_web"),
+                            icon = {
+                                Icon(
+                                    imageVector = if (onWhatsAppSelected) Icons.Filled.Forum else Icons.Outlined.Forum,
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_whatsapp_web)) },
+                            colors = NavigationBarItemDefaults.colors(
+                                selectedIconColor = YvPrimaryDark,
+                                selectedTextColor = YvPrimaryDark,
+                                indicatorColor = YvSoftAccent,
+                                unselectedIconColor = YvMuted,
+                                unselectedTextColor = YvMuted
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    ) { innerPadding ->
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            if (useNavRail && !isScannerOpen) {
+                NavigationRail(
+                    containerColor = YvSurface,
+                    modifier = Modifier.fillMaxHeight()
+                ) {
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Image(
+                        painter = painterResource(id = R.drawable.ic_yv_logo),
+                        contentDescription = stringResource(R.string.app_name),
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                    )
+                    Spacer(modifier = Modifier.height(20.dp))
+                    NavigationRailItem(
+                        selected = onSendSelected,
+                        onClick = { navigateTopLevel(SendToDesktopRoute) },
+                        modifier = Modifier.testTag("rail_send_to_desktop"),
+                        icon = {
+                            Icon(
+                                imageVector = if (onSendSelected) Icons.Filled.CloudUpload else Icons.Outlined.CloudUpload,
+                                contentDescription = null
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_send_to_desktop)) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = YvPrimaryDark,
+                            selectedTextColor = YvPrimaryDark,
+                            indicatorColor = YvSoftAccent,
+                            unselectedIconColor = YvMuted,
+                            unselectedTextColor = YvMuted
+                        )
+                    )
+                    NavigationRailItem(
+                        selected = onWhatsAppSelected,
+                        onClick = { navigateTopLevel(WhatsAppWebRoute) },
+                        modifier = Modifier.testTag("rail_whatsapp_web"),
+                        icon = {
+                            Icon(
+                                imageVector = if (onWhatsAppSelected) Icons.Filled.Forum else Icons.Outlined.Forum,
+                                contentDescription = null
+                            )
+                        },
+                        label = { Text(stringResource(R.string.nav_whatsapp_web)) },
+                        colors = NavigationRailItemDefaults.colors(
+                            selectedIconColor = YvPrimaryDark,
+                            selectedTextColor = YvPrimaryDark,
+                            indicatorColor = YvSoftAccent,
+                            unselectedIconColor = YvMuted,
+                            unselectedTextColor = YvMuted
+                        )
+                    )
+                }
+                VerticalDivider(color = YvBorder, thickness = 1.dp)
+            }
+
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background
+            ) {
+                NavHost(
+                    navController = navController,
+                    startDestination = SendToDesktopRoute
+                ) {
+                    composable<SendToDesktopRoute> {
+                        SendToDesktopScreen(
+                            uiState = uiState,
+                            onPinInputChanged = viewModel::onPinInputChanged,
+                            onPairPinClicked = viewModel::pairWithEnteredPin,
+                            onRecentPinClicked = viewModel::pairPin,
+                            onRefreshHeartbeat = viewModel::refreshHeartbeat,
+                            onOpenQrScanner = { navController.navigate(QrScannerRoute) },
+                            onFilesPicked = viewModel::stagePickedUris,
+                            onSendClipboardText = viewModel::sendClipboardText,
+                            onToggleInstantShare = viewModel::setInstantShareEnabled,
+                            onRetryTransfer = viewModel::retryTransfer,
+                            onDeleteTransfer = viewModel::deleteTransferRecord,
+                            onClearCompleted = viewModel::clearCompletedTransfers
+                        )
+                    }
+
+                    composable<WhatsAppWebRoute> {
+                        WhatsAppWebWorkspaceScreen(
+                            sessionPool = whatsAppSessionPool,
+                            activePin = uiState.activePin,
+                            stagedCaptureCount = uiState.whatsAppCapturedItems.size,
+                            onOpenCaptureBatchSheet = viewModel::openWhatsAppCaptureSheet,
+                            onBlobCaptured = viewModel::onWhatsAppBlobCaptured,
+                            onError = viewModel::showSnackbar
+                        )
+                    }
+
+                    composable<QrScannerRoute> {
+                        QrScannerScreen(
+                            onQrPayloadDetected = viewModel::pairFromQrPayload,
+                            onNavigateBack = { navController.popBackStack() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    uiState.stagedBatch?.let { batch ->
+        ShareReviewBottomSheet(
+            batch = batch,
+            activePin = uiState.activePin,
+            isBundlingZip = uiState.isBundlingZip,
+            onToggleBundleZip = viewModel::toggleBundleAsZip,
+            onRemoveItem = viewModel::removeStagedItem,
+            onConfirmSend = viewModel::confirmSendStagedBatch,
+            onPairPinFirst = {
+                viewModel.dismissStagedBatch()
+                navigateTopLevel(SendToDesktopRoute)
+                viewModel.showSnackbar("Enter or scan your 6-character Desktop PIN first.")
+            },
+            onDismiss = viewModel::dismissStagedBatch
+        )
+    }
+
+    if (uiState.showWhatsAppCaptureSheet && uiState.whatsAppCapturedItems.isNotEmpty()) {
+        WhatsAppBlobBottomSheet(
+            captures = uiState.whatsAppCapturedItems,
+            activePin = uiState.activePin,
+            bundleAsZip = uiState.whatsAppBundleAsZip,
+            isBundlingZip = uiState.isBundlingZip,
+            autoSendEnabled = uiState.autoSendWhatsAppDownloads,
+            onToggleBundleZip = viewModel::toggleWhatsAppBundleZip,
+            onToggleAutoSend = viewModel::setAutoSendWhatsAppDownloads,
+            onRemoveItem = viewModel::removeWhatsAppCapturedItem,
+            onAddMore = viewModel::minimizeWhatsAppCaptureSheet,
+            onConfirmSend = viewModel::confirmSendWhatsAppBatch,
+            onClearAll = viewModel::dismissWhatsAppBatch
+        )
+    }
+
+    uiState.availableUpdate?.let { update ->
+        UpdateAvailableDialog(
+            updateInfo = update,
+            onUpdateNow = { apkUrl ->
+                runCatching {
+                    val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))
+                    context.startActivity(viewIntent)
+                }.onFailure {
+                    viewModel.showSnackbar("Unable to open update link.")
+                }
+            },
+            onDismiss = viewModel::dismissAppUpdateDialog
+        )
+    }
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="yv_background">#FFF1F0EA</color>
+    <color name="yv_surface">#FFFAFAF6</color>
+    <color name="yv_primary">#FF1F6F5C</color>
+    <color name="yv_primary_dark">#FF123F34</color>
+    <color name="yv_accent_soft">#FFE3EFEB</color>
+    <color name="yv_ink">#FF17181B</color>
+    <color name="yv_muted">#FF55575E</color>
+    <color name="yv_border">#FFDAD8CE</color>
+</resources>

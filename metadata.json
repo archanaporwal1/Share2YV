@@ -1,0 +1,6 @@
+{
+  "name": "Share2YV",
+  "description": "Bridge Android shares, phone files, clipboard notes, and multi-account WhatsApp Web downloads directly to your paired desktop at yourview.in/share/.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

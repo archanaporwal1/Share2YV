@@ -1,0 +1,86 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Share2YV</string>
+    <string name="brand_subtitle">YourView DocBridge · Corporate Desktop Transfer</string>
+
+    <!-- Navigation -->
+    <string name="nav_send_to_desktop">Send to Desktop</string>
+    <string name="nav_whatsapp_web">WhatsApp Web</string>
+
+    <!-- Pairing & Status -->
+    <string name="pairing_section_title">Corporate Desktop Pairing</string>
+    <string name="pairing_pin_label">6-Character Desktop PIN</string>
+    <string name="pairing_pin_hint">e.g. YV84K2</string>
+    <string name="pairing_connect_btn">Pair PIN</string>
+    <string name="pairing_scan_qr_btn">Scan QR</string>
+    <string name="pairing_recent_label">Recent Desktops</string>
+    <string name="status_connected">Connected to Corporate Desktop</string>
+    <string name="status_checking">Verifying desktop session…</string>
+    <string name="status_unreachable">Desktop session offline or expired</string>
+    <string name="status_disconnected">Not paired — scan QR or enter 6-char PIN</string>
+
+    <!-- Quick Actions -->
+    <string name="quick_actions_title">Quick Send Tools</string>
+    <string name="pick_files_btn">Pick Files &amp; Media</string>
+    <string name="pick_files_subtitle">Images, PDFs, Office docs, audio, ZIPs</string>
+    <string name="clipboard_push_btn">Send Copied Clipboard Text to Desktop</string>
+    <string name="clipboard_empty_msg">Clipboard has no text to send.</string>
+    <string name="instant_mode_title">Zero-Tap Instant Send</string>
+    <string name="instant_mode_subtitle">Auto-upload WhatsApp shares &amp; downloads straight to paired laptop without extra screens</string>
+
+    <!-- Transfer History -->
+    <string name="history_section_title">Transfer History</string>
+    <string name="history_clear_completed">Clear Sent</string>
+    <string name="history_empty_title">No transfers yet</string>
+    <string name="history_empty_body">Pick files, push clipboard text, or share from WhatsApp and Gallery to send directly to your laptop.</string>
+    <string name="status_badge_queued">Queued</string>
+    <string name="status_badge_uploading">Uploading</string>
+    <string name="status_badge_sent">Sent ✓</string>
+    <string name="status_badge_failed">Failed — Retry</string>
+
+    <!-- Share Sheet Review -->
+    <string name="review_sheet_title">Review &amp; Send to Desktop</string>
+    <string name="review_bundle_zip_title">Bundle as Single ZIP before Sending</string>
+    <string name="review_bundle_zip_subtitle">Combines %1$d items into one archive before upload</string>
+    <string name="review_send_now_btn">Send to Desktop (%1$s)</string>
+    <string name="review_pair_first_btn">Pair a Desktop PIN First</string>
+    <string name="review_cancel_btn">Cancel</string>
+
+    <!-- QR Scanner -->
+    <string name="scanner_title">Scan Desktop QR</string>
+    <string name="scanner_instruction">Point at the QR code on yourview.in/share/ or yourview.in/sharing/</string>
+    <string name="scanner_permission_title">Camera access needed</string>
+    <string name="scanner_permission_body">Share2YV uses the camera strictly to read the 6-character pairing QR code from your corporate laptop.</string>
+    <string name="scanner_grant_permission">Allow Camera</string>
+    <string name="scanner_invalid_qr">QR detected, but no valid 6-character PIN found.</string>
+
+    <!-- WhatsApp Web Workspace -->
+    <string name="wa_account_1">Account 1</string>
+    <string name="wa_account_2">Account 2</string>
+    <string name="wa_account_3">Account 3</string>
+    <string name="wa_reload_desc">Reload WhatsApp Web</string>
+    <string name="wa_back_desc">Navigate back</string>
+    <string name="wa_isolation_notice">Isolated session active</string>
+    <string name="wa_legacy_profile_notice">WebView on this device lacks Multi-Profile isolation; sessions may share cookies.</string>
+    <string name="wa_bridge_title">Send to Paired Laptop (%1$s)</string>
+    <string name="wa_bridge_unpaired_title">Files Captured — Pair Desktop First</string>
+    <string name="wa_bridge_auto_send">Auto-send future WhatsApp Web downloads</string>
+    <string name="wa_bridge_send_btn">Upload to Desktop</string>
+    <string name="wa_bridge_add_more">Add More</string>
+    <string name="wa_bridge_save_skip">Clear</string>
+    <string name="wa_fit_auto">Auto Fit</string>
+    <string name="wa_fit_wide">Wide View</string>
+    <string name="wa_grab_chat_media">Grab Chat Files</string>
+    <string name="wa_chats_back">Chats</string>
+
+    <!-- Notifications -->
+    <string name="upload_channel_name">Desktop File Transfers</string>
+    <string name="upload_channel_desc">Shows progress while uploading files to yourview.in/share/</string>
+    <string name="upload_notification_title">Sending to Corporate Desktop</string>
+
+    <!-- In-App Auto-Updater -->
+    <string name="update_dialog_title">New Share2YV Version Available</string>
+    <string name="update_version_transition">v%1$s  →  v%2$s</string>
+    <string name="update_now_btn">Update Now</string>
+    <string name="update_later_btn">Later</string>
+</resources>

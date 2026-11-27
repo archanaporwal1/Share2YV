@@ -227,6 +227,7 @@ fun WhatsAppWebWorkspaceScreen(
         sessionPool.webViews[selectedAccount]?.let { wv ->
             wv.onResume()
             wv.resumeTimers()
+            wv.settings.useWideViewPort = !autoFitScreen
             wv.settings.loadWithOverviewMode = !autoFitScreen
             wv.evaluateJavascript(BlobDownloaderBridge.buildResponsiveModeScript(autoFitScreen), null)
         }
@@ -251,12 +252,12 @@ fun WhatsAppWebWorkspaceScreen(
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.weight(1f),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (autoFitScreen && activeHasOpenChat && !activeShowingList) {
                             Surface(
@@ -288,7 +289,8 @@ fun WhatsAppWebWorkspaceScreen(
                                     Text(
                                         text = stringResource(R.string.wa_chats_back),
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = YvPrimaryDark
+                                        color = YvPrimaryDark,
+                                        maxLines = 1
                                     )
                                 }
                             }
@@ -297,24 +299,28 @@ fun WhatsAppWebWorkspaceScreen(
                                 painter = painterResource(id = R.drawable.ic_yv_logo),
                                 contentDescription = stringResource(R.string.app_name),
                                 modifier = Modifier
-                                    .size(32.dp)
+                                    .size(30.dp)
                                     .clip(RoundedCornerShape(6.dp))
                             )
                         }
 
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = stringResource(R.string.nav_whatsapp_web),
-                                style = MaterialTheme.typography.titleLarge,
+                                text = stringResource(R.string.wa_workspace_short_title),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = YvInk,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = if (activePin.isNotBlank()) {
-                                    "Bridge target: $activePin"
-                                } else {
-                                    "Pair Desktop PIN to enable upload"
+                                text = buildString {
+                                    if (activePin.isNotBlank()) {
+                                        append("PIN $activePin")
+                                    } else {
+                                        append("Pair PIN")
+                                    }
+                                    append(" · ")
+                                    append(if (autoFitScreen) "Mobile" else "Wide")
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = if (activePin.isNotBlank()) YvPrimary else YvMuted,
@@ -326,7 +332,7 @@ fun WhatsAppWebWorkspaceScreen(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         Surface(
                             modifier = Modifier
@@ -355,9 +361,10 @@ fun WhatsAppWebWorkspaceScreen(
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = stringResource(R.string.wa_grab_chat_media),
+                                    text = stringResource(R.string.wa_grab_chat_media_short),
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = YvPrimaryDark
+                                    color = YvPrimaryDark,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -365,7 +372,7 @@ fun WhatsAppWebWorkspaceScreen(
                         IconButton(
                             onClick = { autoFitScreen = !autoFitScreen },
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(40.dp)
                                 .testTag("wa_screen_fit_toggle")
                         ) {
                             Icon(
@@ -382,7 +389,7 @@ fun WhatsAppWebWorkspaceScreen(
                         IconButton(
                             onClick = { sessionPool.webViews[selectedAccount]?.reload() },
                             modifier = Modifier
-                                .size(42.dp)
+                                .size(40.dp)
                                 .testTag("wa_reload_button")
                         ) {
                             Icon(
@@ -455,39 +462,33 @@ fun WhatsAppWebWorkspaceScreen(
                     }
                 }
 
-                // Compact Isolation & Fit Indicator
-                Surface(
-                    shape = RoundedCornerShape(4.dp),
-                    color = if (sessionPool.multiProfileSupported) YvSoftAccent else YvWarningBg,
-                    border = BorderStroke(
-                        1.dp,
-                        if (sessionPool.multiProfileSupported) YvPrimary.copy(alpha = 0.25f) else YvWarningInk.copy(alpha = 0.3f)
-                    )
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                if (!sessionPool.multiProfileSupported) {
+                    Surface(
+                        shape = RoundedCornerShape(4.dp),
+                        color = YvWarningBg,
+                        border = BorderStroke(1.dp, YvWarningInk.copy(alpha = 0.3f))
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Lock,
-                            contentDescription = null,
-                            tint = if (sessionPool.multiProfileSupported) YvPrimaryDark else YvWarningInk,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Text(
-                            text = if (sessionPool.multiProfileSupported) {
-                                "${stringResource(R.string.wa_isolation_notice)} · Profile #$selectedAccount · ${if (autoFitScreen) stringResource(R.string.wa_fit_auto) else stringResource(R.string.wa_fit_wide)}"
-                            } else {
-                                stringResource(R.string.wa_legacy_profile_notice)
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = if (sessionPool.multiProfileSupported) YvPrimaryDark else YvWarningInk,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = YvWarningInk,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = stringResource(R.string.wa_legacy_profile_notice),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YvWarningInk,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -631,7 +632,7 @@ private fun createIsolatedWhatsAppWebView(
         mediaPlaybackRequiresUserGesture = false
         cacheMode = WebSettings.LOAD_DEFAULT
         userAgentString = desktopUa
-        useWideViewPort = true
+        useWideViewPort = !autoFitScreen
         loadWithOverviewMode = !autoFitScreen
         layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
         builtInZoomControls = true
@@ -656,12 +657,19 @@ private fun createIsolatedWhatsAppWebView(
             onCanGoBackChanged(view?.canGoBack() == true)
         }
 
+        override fun onPageCommitVisible(view: WebView?, url: String?) {
+            val isAutoFit = view?.settings?.useWideViewPort == false
+            view?.evaluateJavascript(BlobDownloaderBridge.BRIDGE_JS_SCRIPT, null)
+            view?.evaluateJavascript(BlobDownloaderBridge.buildResponsiveModeScript(isAutoFit), null)
+        }
+
         override fun onPageFinished(view: WebView?, url: String?) {
             onLoadingChanged(false)
             onCanGoBackChanged(view?.canGoBack() == true)
             cookieManager.flush()
+            val isAutoFit = view?.settings?.useWideViewPort == false
             view?.evaluateJavascript(BlobDownloaderBridge.BRIDGE_JS_SCRIPT, null)
-            view?.evaluateJavascript(BlobDownloaderBridge.buildResponsiveModeScript(autoFitScreen), null)
+            view?.evaluateJavascript(BlobDownloaderBridge.buildResponsiveModeScript(isAutoFit), null)
         }
 
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {

@@ -71,6 +71,8 @@
     <string name="wa_fit_auto">Auto Fit</string>
     <string name="wa_fit_wide">Wide View</string>
     <string name="wa_grab_chat_media">Grab Chat Files</string>
+    <string name="wa_grab_chat_media_short">Grab Files</string>
+    <string name="wa_workspace_short_title">WhatsApp</string>
     <string name="wa_chats_back">Chats</string>
 
     <!-- Notifications -->

@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -536,12 +537,15 @@ fun WhatsAppChatSelectSheet(
     items: List<ChatSelectableItem>,
     activePin: String,
     onPairPinFirst: () -> Unit,
+    onScanOlder: () -> Unit = {},
     onConfirmSelected: (selected: List<ChatSelectableItem>, bundleAsZip: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val hasValidPin = PinParser.isValidPin(activePin)
-    var selectedIds by remember(items) { mutableStateOf(items.map { it.id }.toSet()) }
+    var selectedIds by remember {
+        mutableStateOf(if (items.size == 1) setOf(items.first().id) else emptySet())
+    }
     var bundleAsZip by remember { mutableStateOf(false) }
 
     val selectedItems = items.filter { it.id in selectedIds }
@@ -563,7 +567,7 @@ fun WhatsAppChatSelectSheet(
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_yv_logo),
@@ -576,12 +580,23 @@ fun WhatsAppChatSelectSheet(
                     Text(
                         text = stringResource(R.string.wa_select_sheet_title),
                         style = MaterialTheme.typography.titleLarge,
-                        color = YvInk
+                        color = YvInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${selectedItems.size} of ${items.size} selected",
+                        text = "${selectedItems.size} of ${items.size} loaded · pick any",
                         style = MaterialTheme.typography.bodySmall,
                         color = YvMuted
+                    )
+                }
+                TextButton(
+                    onClick = onScanOlder,
+                    modifier = Modifier.testTag("wa_scan_older_button")
+                ) {
+                    Text(
+                        text = "+ Older",
+                        color = YvPrimaryDark
                     )
                 }
                 TextButton(
@@ -659,6 +674,7 @@ fun WhatsAppChatSelectSheet(
                                     "image" -> Icons.Default.Image
                                     "video" -> Icons.Default.Movie
                                     "audio" -> Icons.Default.Audiotrack
+                                    "text" -> Icons.Default.TextFields
                                     else -> Icons.Default.Description
                                 }
                                 Icon(
@@ -769,7 +785,7 @@ fun WhatsAppChatSelectSheet(
                         text = if (hasValidPin) {
                             "Send (${selectedItems.size}) to $activePin"
                         } else {
-                            stringResource(R.string.review_pair_first_btn)
+                            stringResource(R.string.wa_select_pair_btn)
                         },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis

@@ -116,7 +116,7 @@ fun SendToDesktopScreen(
     val focusManager = LocalFocusManager.current
 
     val multiMediaPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50)
+        contract = ActivityResultContracts.PickMultipleVisualMedia()
     ) { uris ->
         if (uris.isNotEmpty()) {
             onFilesPicked(uris)

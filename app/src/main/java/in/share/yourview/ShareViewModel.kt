@@ -398,10 +398,18 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun onWhatsAppChatItemsScanned(accountSlot: Int, items: List<ChatSelectableItem>) {
-        transientState.update {
-            it.copy(
-                scannedChatItems = items,
+    fun onWhatsAppChatItemsScanned(accountSlot: Int, items: List<ChatSelectableItem>, append: Boolean = false) {
+        transientState.update { state ->
+            val merged = if (append && state.scannedAccountSlot == accountSlot && state.scannedChatItems.isNotEmpty()) {
+                val byId = linkedMapOf<String, ChatSelectableItem>()
+                items.forEach { byId[it.id] = it }
+                state.scannedChatItems.forEach { byId.putIfAbsent(it.id, it) }
+                byId.values.toList()
+            } else {
+                items
+            }
+            state.copy(
+                scannedChatItems = merged,
                 scannedAccountSlot = accountSlot
             )
         }
@@ -417,12 +425,17 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         pendingZipCaptures.clear()
         if (bundleAsZip && expectedCount >= 2) {
             pendingZipExpectedCount = expectedCount
-            pendingZipFlushJob = viewModelScope.launch {
-                delay(12_000L)
-                flushPendingZipCaptures()
-            }
+            scheduleZipFlushTimeout()
         } else {
             pendingZipExpectedCount = 0
+        }
+    }
+
+    private fun scheduleZipFlushTimeout() {
+        pendingZipFlushJob?.cancel()
+        pendingZipFlushJob = viewModelScope.launch {
+            delay(15_000L)
+            flushPendingZipCaptures()
         }
     }
 
@@ -435,7 +448,17 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         if (captured.isEmpty()) return
 
         val pin = uiState.value.activePin
-        if (!PinParser.isValidPin(pin)) return
+        if (!PinParser.isValidPin(pin)) {
+            transientState.update { local ->
+                local.copy(
+                    whatsAppCapturedItems = local.whatsAppCapturedItems + captured,
+                    whatsAppBundleAsZip = true,
+                    showWhatsAppCaptureSheet = true,
+                    snackbarMessage = "Pair your Desktop PIN first to send ${captured.size} bundled file(s)."
+                )
+            }
+            return
+        }
         val appContext = getApplication<Application>()
         val staged = captured.map { c ->
             StagedFileItem(
@@ -458,10 +481,12 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onWhatsAppBlobCaptured(capture: WhatsAppBlobCapture) {
         val state = uiState.value
-        if (pendingZipExpectedCount > 0 && PinParser.isValidPin(state.activePin)) {
+        if (pendingZipExpectedCount > 0) {
             pendingZipCaptures.add(capture)
             if (pendingZipCaptures.size >= pendingZipExpectedCount) {
                 viewModelScope.launch { flushPendingZipCaptures() }
+            } else {
+                scheduleZipFlushTimeout()
             }
             return
         }

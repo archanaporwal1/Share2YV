@@ -75,6 +75,7 @@
     <string name="wa_grab_chat_media">Grab Chat Files</string>
     <string name="wa_grab_chat_media_short">Select</string>
     <string name="wa_select_sheet_title">Select Chat Files</string>
+    <string name="wa_select_pair_btn">Pair PIN to Send</string>
     <string name="wa_workspace_short_title">WhatsApp</string>
     <string name="wa_chats_back">Chats</string>
 
@@ -88,4 +89,8 @@
     <string name="update_version_transition">v%1$s  →  v%2$s</string>
     <string name="update_now_btn">Update Now</string>
     <string name="update_later_btn">Later</string>
+    <string name="update_channel_name">App Updates</string>
+    <string name="update_channel_desc">Alerts when a new Share2YV version finishes updating</string>
+    <string name="update_installed_title">Share2YV updated to v%1$s</string>
+    <string name="update_installed_body">Tap to reopen Share2YV and resume sending files.</string>
 </resources>

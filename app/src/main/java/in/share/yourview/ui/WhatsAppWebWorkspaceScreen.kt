@@ -88,6 +88,8 @@ import `in`.share.yourview.webview.ChatSelectableItem
 import `in`.share.yourview.webview.WhatsAppBlobCapture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -116,6 +118,8 @@ class WhatsAppWebSessionPool(context: Context) {
     val showingChatListStates = mutableStateMapOf<Int, Boolean>()
     val initializedAccounts = mutableStateMapOf(1 to true)
 
+    private val poolScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(60, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
@@ -123,7 +127,7 @@ class WhatsAppWebSessionPool(context: Context) {
 
     var currentAutoFit: Boolean = true
     var currentOnBlobCaptured: (WhatsAppBlobCapture) -> Unit = {}
-    var currentOnChatItemsScanned: (Int, List<ChatSelectableItem>) -> Unit = { _, _ -> }
+    var currentOnChatItemsScanned: (Int, List<ChatSelectableItem>, Boolean) -> Unit = { _, _, _ -> }
     var currentOnError: (String) -> Unit = {}
 
     init {
@@ -142,18 +146,36 @@ class WhatsAppWebSessionPool(context: Context) {
         items.forEachIndexed { idx, item ->
             val blobUrl = item.blobUrl
             val docIndex = item.docIndex
-            if (!blobUrl.isNullOrBlank()) {
-                wv.evaluateJavascript(
-                    BlobDownloaderBridge.buildBridgeCallForUrl(blobUrl, item.title, null),
-                    null
-                )
-            } else if (docIndex != null) {
-                wv.postDelayed({
+            val msgDataId = item.msgDataId
+            val textContent = item.textContent
+            when {
+                !textContent.isNullOrBlank() -> {
+                    poolScope.launch {
+                        val stagedNote = `in`.share.yourview.data.ShareStagingHelper.stageTextNote(appContext, textContent)
+                        currentOnBlobCaptured(
+                            WhatsAppBlobCapture(
+                                id = stagedNote.id,
+                                accountIndex = accountSlot,
+                                fileName = stagedNote.displayName,
+                                mimeType = stagedNote.mimeType,
+                                sizeBytes = stagedNote.sizeBytes,
+                                localFilePath = stagedNote.localFilePath
+                            )
+                        )
+                    }
+                }
+                !blobUrl.isNullOrBlank() -> {
                     wv.evaluateJavascript(
-                        BlobDownloaderBridge.buildTriggerDocDownloadScript(docIndex),
+                        BlobDownloaderBridge.buildBridgeCallForUrl(blobUrl, item.title, null),
                         null
                     )
-                }, (idx * 220L))
+                }
+                docIndex != null || !msgDataId.isNullOrBlank() -> {
+                    wv.evaluateJavascript(
+                        BlobDownloaderBridge.buildTriggerDocDownloadScript(docIndex, msgDataId, item.scrollY),
+                        null
+                    )
+                }
             }
         }
     }
@@ -180,7 +202,7 @@ class WhatsAppWebSessionPool(context: Context) {
                 hasOpenChatStates[slot] = hasOpenChat
                 showingChatListStates[slot] = showingChatList
             },
-            onChatItemsScanned = { items -> currentOnChatItemsScanned(slot, items) },
+            onChatItemsScanned = { items, append -> currentOnChatItemsScanned(slot, items, append) },
             onBlobCaptured = { capture -> currentOnBlobCaptured(capture) },
             onHttpDownload = { url, userAgent, contentDisposition, mimeType ->
                 coroutineScope.launch {
@@ -204,6 +226,7 @@ class WhatsAppWebSessionPool(context: Context) {
     }
 
     fun destroyAll() {
+        poolScope.cancel()
         runCatching { CookieManager.getInstance().flush() }
         webViews.values.forEach { wv ->
             (wv.parent as? ViewGroup)?.removeView(wv)
@@ -220,7 +243,7 @@ fun WhatsAppWebWorkspaceScreen(
     activePin: String,
     stagedCaptureCount: Int,
     onOpenCaptureBatchSheet: () -> Unit,
-    onChatItemsScanned: (Int, List<ChatSelectableItem>) -> Unit,
+    onChatItemsScanned: (Int, List<ChatSelectableItem>, Boolean) -> Unit,
     onBlobCaptured: (WhatsAppBlobCapture) -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -630,7 +653,7 @@ private fun createIsolatedWhatsAppWebView(
     onLoadingChanged: (Boolean) -> Unit,
     onCanGoBackChanged: (Boolean) -> Unit,
     onChatPaneStateChanged: (hasOpenChat: Boolean, showingChatList: Boolean) -> Unit,
-    onChatItemsScanned: (List<ChatSelectableItem>) -> Unit,
+    onChatItemsScanned: (List<ChatSelectableItem>, Boolean) -> Unit,
     onBlobCaptured: (WhatsAppBlobCapture) -> Unit,
     onHttpDownload: (String, String, String, String) -> Unit,
     onError: (String) -> Unit

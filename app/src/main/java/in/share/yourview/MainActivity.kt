@@ -139,9 +139,9 @@ private fun Share2YVAppShell(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
 
-    LaunchedEffect(uiState.transferHistory.size) {
+    LaunchedEffect(uiState.transferHistory.size, uiState.availableUpdate) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            uiState.transferHistory.isNotEmpty() &&
+            (uiState.transferHistory.isNotEmpty() || uiState.availableUpdate != null) &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -366,6 +366,12 @@ private fun Share2YVAppShell(
                 viewModel.dismissChatSelectSheet()
                 navigateTopLevel(SendToDesktopRoute)
                 viewModel.showSnackbar("Enter or scan your 6-character Desktop PIN first.")
+            },
+            onScanOlder = {
+                whatsAppSessionPool.webViews[uiState.scannedAccountSlot]?.evaluateJavascript(
+                    `in`.share.yourview.webview.BlobDownloaderBridge.buildScanOlderChatMediaScript(),
+                    null
+                )
             },
             onConfirmSelected = { selected, bundleAsZip ->
                 viewModel.prepareChatSelectionBatch(selected.size, bundleAsZip)

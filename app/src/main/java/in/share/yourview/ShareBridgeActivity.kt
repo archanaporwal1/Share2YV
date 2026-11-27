@@ -37,6 +37,11 @@ class ShareBridgeActivity : ComponentActivity() {
         processShareIntent(intent)
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        processShareIntent(intent)
+    }
+
     private fun processShareIntent(incoming: Intent?) {
         if (incoming == null) {
             finish()
@@ -51,12 +56,16 @@ class ShareBridgeActivity : ComponentActivity() {
         val appContext = applicationContext
         lifecycleScope.launch {
             val stagedItems = mutableListOf<StagedFileItem>()
+            val collectedUris = linkedSetOf<Uri>()
 
             when (action) {
                 Intent.ACTION_SEND -> {
-                    val streamUri = getParcelableUriExtra(incoming, Intent.EXTRA_STREAM)
-                    if (streamUri != null) {
-                        ShareStagingHelper.stageUri(appContext, streamUri)?.let { stagedItems.add(it) }
+                    getParcelableUriExtra(incoming, Intent.EXTRA_STREAM)?.let { collectedUris.add(it) }
+                    collectClipDataUris(incoming, collectedUris)
+                    if (collectedUris.isNotEmpty()) {
+                        for (uri in collectedUris) {
+                            ShareStagingHelper.stageUri(appContext, uri)?.let { stagedItems.add(it) }
+                        }
                     } else {
                         val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)
                         if (!sharedText.isNullOrBlank()) {
@@ -65,8 +74,9 @@ class ShareBridgeActivity : ComponentActivity() {
                     }
                 }
                 Intent.ACTION_SEND_MULTIPLE -> {
-                    val uriList = getParcelableUriListExtra(incoming, Intent.EXTRA_STREAM)
-                    for (uri in uriList) {
+                    collectedUris.addAll(getParcelableUriListExtra(incoming, Intent.EXTRA_STREAM))
+                    collectClipDataUris(incoming, collectedUris)
+                    for (uri in collectedUris) {
                         ShareStagingHelper.stageUri(appContext, uri)?.let { stagedItems.add(it) }
                     }
                     val extraText = incoming.getStringExtra(Intent.EXTRA_TEXT)
@@ -129,6 +139,13 @@ class ShareBridgeActivity : ComponentActivity() {
                 startActivity(mainIntent)
                 finish()
             }
+        }
+    }
+
+    private fun collectClipDataUris(intent: Intent, out: MutableSet<Uri>) {
+        val clip = intent.clipData ?: return
+        for (i in 0 until clip.itemCount) {
+            clip.getItemAt(i)?.uri?.let { out.add(it) }
         }
     }
 

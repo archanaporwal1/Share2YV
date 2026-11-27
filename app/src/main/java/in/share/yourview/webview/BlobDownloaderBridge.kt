@@ -6,6 +6,7 @@ import android.os.Looper
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
+import org.json.JSONArray
 import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -24,10 +25,21 @@ data class WhatsAppBlobCapture(
     val localFilePath: String
 )
 
+data class ChatSelectableItem(
+    val id: String,
+    val kind: String,
+    val title: String,
+    val subtitle: String,
+    val blobUrl: String?,
+    val docIndex: Int?,
+    val thumbnailBase64: String?
+)
+
 class BlobDownloaderBridge(
     private val context: Context,
     private val accountIndex: Int,
     private val onCaptured: (WhatsAppBlobCapture) -> Unit,
+    private val onChatItemsScanned: (List<ChatSelectableItem>) -> Unit = {},
     private val onChatPaneStateChanged: (hasOpenChat: Boolean, showingChatList: Boolean) -> Unit = { _, _ -> },
     private val onError: (String) -> Unit
 ) {
@@ -118,6 +130,39 @@ class BlobDownloaderBridge(
     }
 
     @JavascriptInterface
+    fun onChatItemsScanned(jsonPayload: String) {
+        val parsed = runCatching {
+            val arr = JSONArray(jsonPayload)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id").ifBlank { UUID.randomUUID().toString() }
+                    val kind = obj.optString("kind", "file")
+                    val title = obj.optString("title").ifBlank { "WhatsApp Item" }
+                    val subtitle = obj.optString("subtitle")
+                    val blobUrl = obj.optString("blobUrl").takeIf { it.isNotBlank() }
+                    val docIdx = if (obj.has("docIndex") && !obj.isNull("docIndex")) {
+                        obj.optInt("docIndex", -1).takeIf { it >= 0 }
+                    } else null
+                    val thumb = obj.optString("thumbnail").takeIf { it.isNotBlank() }
+                    add(
+                        ChatSelectableItem(
+                            id = id,
+                            kind = kind,
+                            title = title,
+                            subtitle = subtitle,
+                            blobUrl = blobUrl,
+                            docIndex = docIdx,
+                            thumbnailBase64 = thumb
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+        mainHandler.post { onChatItemsScanned(parsed) }
+    }
+
+    @JavascriptInterface
     fun onCaptureError(message: String) {
         notifyError(message.ifBlank { "Unable to capture WhatsApp Web file." })
     }
@@ -159,7 +204,11 @@ class BlobDownloaderBridge(
         }
 
         fun buildScanChatMediaScript(): String {
-            return "window.__yvScanActiveChatMedia && window.__yvScanActiveChatMedia();"
+            return "window.__yvCollectChatItems && window.__yvCollectChatItems();"
+        }
+
+        fun buildTriggerDocDownloadScript(docIndex: Int): String {
+            return "window.__yvTriggerDocDownload && window.__yvTriggerDocDownload($docIndex);"
         }
 
         private fun escapeJs(value: String): String {
@@ -311,34 +360,118 @@ class BlobDownloaderBridge(
                     }
                 }, true);
 
-                window.__yvScanActiveChatMedia = function() {
-                    var root = document.querySelector('#main') || document.body;
-                    if (!root) {
-                        window.$JS_INTERFACE_NAME.onCaptureError('Open a WhatsApp chat first to grab files.');
+                function makeThumbDataUrl(img) {
+                    try {
+                        var w = img.naturalWidth || img.width || 0;
+                        var h = img.naturalHeight || img.height || 0;
+                        if (!w || !h) return '';
+                        var maxSide = 96;
+                        var scale = Math.min(maxSide / w, maxSide / h, 1);
+                        var cw = Math.max(1, Math.round(w * scale));
+                        var ch = Math.max(1, Math.round(h * scale));
+                        var canvas = document.createElement('canvas');
+                        canvas.width = cw;
+                        canvas.height = ch;
+                        var ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, cw, ch);
+                        return canvas.toDataURL('image/jpeg', 0.65);
+                    } catch (e) {
+                        return '';
+                    }
+                }
+
+                window.__yvTriggerDocDownload = function(docIndex) {
+                    var target = document.querySelector('[data-yv-doc-idx="' + docIndex + '"]');
+                    if (!target) {
+                        window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.onCaptureError('Document moved out of view. Scroll to it in chat and try again.');
                         return;
                     }
-                    var seen = {};
-                    var targets = [];
-                    var els = root.querySelectorAll('img[src^="blob:"], video[src^="blob:"], audio[src^="blob:"], source[src^="blob:"]');
-                    els.forEach(function(el) {
+                    target.click();
+                };
+
+                window.__yvCollectChatItems = function() {
+                    var root = document.querySelector('#main');
+                    if (!root) {
+                        window.$JS_INTERFACE_NAME.onCaptureError('Open a WhatsApp chat first to select files.');
+                        return;
+                    }
+
+                    var oldDocs = document.querySelectorAll('[data-yv-doc-idx]');
+                    for (var d = 0; d < oldDocs.length; d++) {
+                        oldDocs[d].removeAttribute('data-yv-doc-idx');
+                    }
+
+                    var seenUrls = {};
+                    var seenDocNodes = [];
+                    var items = [];
+                    var docCounter = 0;
+
+                    // 1) Loaded Images, Videos, and Audio blobs in the active chat
+                    var mediaEls = root.querySelectorAll('img[src^="blob:"], video[src^="blob:"], audio[src^="blob:"], source[src^="blob:"]');
+                    mediaEls.forEach(function(el) {
                         var src = el.getAttribute('src') || el.src || '';
-                        if (!src || seen[src]) return;
-                        if (el.tagName === 'IMG') {
+                        if (!src || seenUrls[src]) return;
+                        var tag = el.tagName;
+                        if (tag === 'IMG') {
                             var rect = el.getBoundingClientRect();
                             if (rect.width > 0 && rect.width < 64 && rect.height < 64) return;
+                            if (el.closest('header') || el.closest('[data-testid="conversation-header"]')) return;
                         }
-                        seen[src] = true;
+                        seenUrls[src] = true;
+                        var kind = tag === 'IMG' ? 'image' : (tag === 'VIDEO' ? 'video' : 'audio');
                         var alt = (el.getAttribute('alt') || '').trim();
-                        targets.push({ url: src, name: alt });
+                        var meta = window.__yvBlobMeta[src] || {};
+                        var title = alt || meta.name || (kind + '_' + (items.length + 1));
+                        var thumb = (tag === 'IMG') ? makeThumbDataUrl(el) : '';
+                        items.push({
+                            id: 'blob_' + items.length,
+                            kind: kind,
+                            title: title,
+                            subtitle: meta.type || (kind.toUpperCase() + ' in chat'),
+                            blobUrl: src,
+                            docIndex: null,
+                            thumbnail: thumb
+                        });
                     });
-                    if (targets.length === 0) {
-                        window.$JS_INTERFACE_NAME.onCaptureError('No loaded media found in view. Tap Download on documents/PDFs or scroll media into view.');
+
+                    // 2) Document cards (PDF, DOCX, XLSX, PPT, ZIP, TXT, etc.) including un-downloaded ones
+                    var docExtRe = /\b[\w\-. ()\[\]]+\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|csv|txt|apk|json|xml)\b/i;
+                    var rows = root.querySelectorAll('[data-id], [role="row"]');
+                    rows.forEach(function(row) {
+                        var rowText = (row.innerText || row.textContent || '').trim();
+                        if (!rowText) return;
+                        var match = rowText.match(docExtRe);
+                        var dlBtn = row.querySelector('[data-icon*="download" i], [aria-label*="download" i], [title*="download" i]');
+                        if (!match && !dlBtn) return;
+
+                        var clickTarget = (dlBtn && (dlBtn.closest('button, [role="button"], a') || dlBtn)) ||
+                            row.querySelector('button[title], [role="button"]');
+                        if (!clickTarget || seenDocNodes.indexOf(clickTarget) !== -1) return;
+                        seenDocNodes.push(clickTarget);
+
+                        var idx = docCounter++;
+                        clickTarget.setAttribute('data-yv-doc-idx', String(idx));
+                        var docTitle = match ? match[0].trim() : ('Document_' + (idx + 1));
+                        var compactSub = rowText.replace(docTitle, '').replace(/\s+/g, ' ').trim().slice(0, 60);
+                        items.push({
+                            id: 'doc_' + idx,
+                            kind: 'document',
+                            title: docTitle,
+                            subtitle: compactSub || 'Tap Send to download & bridge document',
+                            blobUrl: null,
+                            docIndex: idx,
+                            thumbnail: ''
+                        });
+                    });
+
+                    if (items.length === 0) {
+                        window.$JS_INTERFACE_NAME.onCaptureError('No photos, videos, or documents visible yet. Scroll the chat or tap a media item first.');
                         return;
                     }
-                    targets.forEach(function(item) {
-                        window.__yvFetchAndBridgeBlob(item.url, item.name, '');
-                    });
+                    window.$JS_INTERFACE_NAME.onChatItemsScanned(JSON.stringify(items));
                 };
+
+                window.__yvScanActiveChatMedia = window.__yvCollectChatItems;
 
                 function ensureViewportMeta(autoFit) {
                     var desired = autoFit
@@ -362,9 +495,12 @@ class BlobDownloaderBridge(
                     style.textContent = `
                         html.yv-mobile-fit, html.yv-mobile-fit body {
                             width: 100% !important;
+                            height: 100% !important;
+                            min-height: 100% !important;
+                            max-height: 100% !important;
                             min-width: 0 !important;
                             max-width: 100vw !important;
-                            overflow-x: hidden !important;
+                            overflow: hidden !important;
                             margin: 0 !important;
                             padding: 0 !important;
                         }
@@ -383,13 +519,17 @@ class BlobDownloaderBridge(
                         }
                         html.yv-mobile-fit #app,
                         html.yv-mobile-fit #app > div,
+                        html.yv-mobile-fit #app > div > div,
                         html.yv-mobile-fit .app-wrapper-web,
                         html.yv-mobile-fit .two {
                             width: 100% !important;
                             height: 100% !important;
+                            min-height: 0 !important;
+                            max-height: 100% !important;
                             padding: 0 !important;
                             margin: 0 !important;
                             top: 0 !important;
+                            box-shadow: none !important;
                         }
                         html.yv-mobile-fit [data-yv-role="promo"] {
                             display: none !important;
@@ -400,18 +540,21 @@ class BlobDownloaderBridge(
                             flex-direction: column !important;
                             width: 100vw !important;
                             height: 100% !important;
+                            min-height: 100% !important;
+                            max-height: 100% !important;
                             overflow: hidden !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] {
                             order: 1 !important;
                             position: relative !important;
                             left: auto !important;
-                            flex: 1 1 auto !important;
+                            flex: 1 1 0% !important;
                             width: 100vw !important;
                             min-width: 100vw !important;
                             max-width: 100vw !important;
-                            height: auto !important;
+                            height: 0 !important;
                             min-height: 0 !important;
+                            max-height: 100% !important;
                             visibility: visible !important;
                             pointer-events: auto !important;
                             z-index: 1 !important;
@@ -420,45 +563,53 @@ class BlobDownloaderBridge(
                             order: 2 !important;
                             position: relative !important;
                             left: auto !important;
-                            flex: 0 0 54px !important;
+                            flex: 0 0 46px !important;
                             width: 100vw !important;
                             min-width: 100vw !important;
                             max-width: 100vw !important;
-                            height: 54px !important;
-                            min-height: 54px !important;
-                            max-height: 54px !important;
+                            height: 46px !important;
+                            min-height: 46px !important;
+                            max-height: 46px !important;
                             display: flex !important;
                             flex-direction: row !important;
+                            flex-wrap: nowrap !important;
                             align-items: center !important;
-                            justify-content: space-between !important;
-                            padding: 0 8px !important;
+                            justify-content: space-evenly !important;
+                            padding: 0 6px !important;
+                            margin: 0 !important;
                             box-sizing: border-box !important;
-                            border-right: none !important;
-                            border-top: 1px solid rgba(128, 128, 128, 0.2) !important;
+                            border: none !important;
+                            border-top: 1px solid rgba(128, 128, 128, 0.18) !important;
                             overflow-x: auto !important;
                             overflow-y: hidden !important;
                             visibility: visible !important;
                             pointer-events: auto !important;
                             z-index: 2 !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > div {
-                            display: flex !important;
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] div,
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] span {
                             flex-direction: row !important;
                             align-items: center !important;
-                            justify-content: space-around !important;
+                            height: auto !important;
+                            min-height: 0 !important;
+                            max-height: 42px !important;
                             width: auto !important;
-                            height: 100% !important;
-                            padding: 0 !important;
-                            margin: 0 !important;
+                            min-width: 0 !important;
+                            margin-top: 0 !important;
+                            margin-bottom: 0 !important;
+                            padding-top: 0 !important;
+                            padding-bottom: 0 !important;
+                            border-right: none !important;
                             gap: 2px !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > div > div {
-                            display: flex !important;
-                            flex-direction: row !important;
-                            align-items: center !important;
-                            gap: 2px !important;
-                            margin: 0 !important;
-                            padding: 0 !important;
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] button,
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] [role="button"] {
+                            flex: 0 0 auto !important;
+                            height: 38px !important;
+                            min-height: 38px !important;
+                            max-height: 38px !important;
+                            margin: 0 2px !important;
+                            padding: 4px !important;
                         }
                         /* Active Chat Screen (100% full-width conversation like WhatsApp mobile) */
                         html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-shell="1"] {
@@ -482,16 +633,34 @@ class BlobDownloaderBridge(
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > header,
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main > footer {
-                            width: 100% !important;
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > footer,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [role="application"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [data-testid="conversation-panel-messages"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] > div,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [data-id],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [data-testid="msg-container"] {
+                            max-width: 100% !important;
                             min-width: 0 !important;
-                            max-width: 100vw !important;
                             box-sizing: border-box !important;
                         }
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [role="application"] {
+                            width: 100% !important;
+                            overflow-x: hidden !important;
+                        }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > header,
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main > footer {
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > footer,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] > div {
                             padding-left: 8px !important;
                             padding-right: 8px !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main .copyable-text,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main .selectable-text,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main span[dir="ltr"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main span[dir="auto"] {
+                            overflow-wrap: anywhere !important;
+                            word-break: break-word !important;
                         }
                         /* Keep inactive panes out of layout flow without breaking React/Virtualizer metrics */
                         html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-role="side"],
@@ -708,6 +877,44 @@ class BlobDownloaderBridge(
                     if (ev.target && ev.target.closest && ev.target.closest('#pane-side')) {
                         window.__yvForceChatList = false;
                         setTimeout(updateResponsiveLayout, 80);
+                    }
+                }, true);
+
+                // Long-press on any message/media/doc inside #main opens multi-select picker
+                var __yvLongPressTimer = null;
+                var __yvTouchStartX = 0;
+                var __yvTouchStartY = 0;
+                document.addEventListener('touchstart', function(ev) {
+                    if (__yvLongPressTimer) clearTimeout(__yvLongPressTimer);
+                    if (!ev.touches || ev.touches.length !== 1) return;
+                    var msg = ev.target && ev.target.closest ? ev.target.closest('#main [data-id], #main [role="row"]') : null;
+                    if (!msg) return;
+                    __yvTouchStartX = ev.touches[0].clientX;
+                    __yvTouchStartY = ev.touches[0].clientY;
+                    __yvLongPressTimer = setTimeout(function() {
+                        __yvLongPressTimer = null;
+                        window.__yvCollectChatItems && window.__yvCollectChatItems();
+                    }, 520);
+                }, true);
+                document.addEventListener('touchmove', function(ev) {
+                    if (!__yvLongPressTimer || !ev.touches || ev.touches.length !== 1) return;
+                    var dx = Math.abs(ev.touches[0].clientX - __yvTouchStartX);
+                    var dy = Math.abs(ev.touches[0].clientY - __yvTouchStartY);
+                    if (dx > 12 || dy > 12) {
+                        clearTimeout(__yvLongPressTimer);
+                        __yvLongPressTimer = null;
+                    }
+                }, true);
+                document.addEventListener('touchend', function() {
+                    if (__yvLongPressTimer) {
+                        clearTimeout(__yvLongPressTimer);
+                        __yvLongPressTimer = null;
+                    }
+                }, true);
+                document.addEventListener('touchcancel', function() {
+                    if (__yvLongPressTimer) {
+                        clearTimeout(__yvLongPressTimer);
+                        __yvLongPressTimer = null;
                     }
                 }, true);
 

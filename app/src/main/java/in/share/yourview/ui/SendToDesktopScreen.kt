@@ -1,6 +1,7 @@
 package `in`.share.yourview.ui
 
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
@@ -29,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.ContentPasteGo
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -112,6 +114,14 @@ fun SendToDesktopScreen(
 ) {
     val clipboardManager = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
+
+    val multiMediaPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 50)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onFilesPicked(uris)
+        }
+    }
 
     val multiDocPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
@@ -198,12 +208,17 @@ fun SendToDesktopScreen(
                 )
             }
 
-            // 3. Quick Send Tools (Multi-File Picker + Clipboard Push + Zero-Tap Mode)
+            // 3. Quick Send Tools (Multi-Media Picker + Multi-Doc Picker + Clipboard Push + Zero-Tap Mode)
             item {
                 QuickSendToolsCard(
                     hasPairedPin = PinParser.isValidPin(uiState.activePin),
                     instantShareEnabled = uiState.instantShareEnabled,
                     onToggleInstantShare = onToggleInstantShare,
+                    onPickMediaMulti = {
+                        multiMediaPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
+                        )
+                    },
                     onPickFiles = { multiDocPicker.launch(arrayOf("*/*")) },
                     onPushClipboard = {
                         val text = clipboardManager.getText()?.text
@@ -505,6 +520,7 @@ private fun QuickSendToolsCard(
     hasPairedPin: Boolean,
     instantShareEnabled: Boolean,
     onToggleInstantShare: (Boolean) -> Unit,
+    onPickMediaMulti: () -> Unit,
     onPickFiles: () -> Unit,
     onPushClipboard: () -> Unit
 ) {
@@ -562,13 +578,47 @@ private fun QuickSendToolsCard(
             }
 
             Button(
+                onClick = onPickMediaMulti,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .testTag("pick_media_multi_button"),
+                shape = RoundedCornerShape(6.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Collections,
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.pick_media_multi_btn),
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Text(
+                        text = stringResource(R.string.pick_media_multi_subtitle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            OutlinedButton(
                 onClick = onPickFiles,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(54.dp)
                     .testTag("pick_files_button"),
                 shape = RoundedCornerShape(6.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
+                border = BorderStroke(1.dp, YvPrimary),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    containerColor = YvSoftAccent.copy(alpha = 0.35f),
+                    contentColor = YvPrimaryDark
+                )
             ) {
                 Icon(
                     imageVector = Icons.Default.AttachFile,
@@ -576,7 +626,7 @@ private fun QuickSendToolsCard(
                     modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.pick_files_btn),
                         style = MaterialTheme.typography.labelLarge
@@ -584,7 +634,9 @@ private fun QuickSendToolsCard(
                     Text(
                         text = stringResource(R.string.pick_files_subtitle),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f)
+                        color = YvMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }

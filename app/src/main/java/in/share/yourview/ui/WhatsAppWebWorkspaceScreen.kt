@@ -84,6 +84,7 @@ import `in`.share.yourview.ui.theme.YvSurface
 import `in`.share.yourview.ui.theme.YvWarningBg
 import `in`.share.yourview.ui.theme.YvWarningInk
 import `in`.share.yourview.webview.BlobDownloaderBridge
+import `in`.share.yourview.webview.ChatSelectableItem
 import `in`.share.yourview.webview.WhatsAppBlobCapture
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -122,6 +123,7 @@ class WhatsAppWebSessionPool(context: Context) {
 
     var currentAutoFit: Boolean = true
     var currentOnBlobCaptured: (WhatsAppBlobCapture) -> Unit = {}
+    var currentOnChatItemsScanned: (Int, List<ChatSelectableItem>) -> Unit = { _, _ -> }
     var currentOnError: (String) -> Unit = {}
 
     init {
@@ -131,6 +133,28 @@ class WhatsAppWebSessionPool(context: Context) {
             swSettings.allowFileAccess = true
             swSettings.blockNetworkLoads = false
             swSettings.cacheMode = WebSettings.LOAD_DEFAULT
+        }
+    }
+
+    fun dispatchSelectedChatItems(accountSlot: Int, items: List<ChatSelectableItem>) {
+        val wv = webViews[accountSlot] ?: return
+        wv.evaluateJavascript(BlobDownloaderBridge.BRIDGE_JS_SCRIPT, null)
+        items.forEachIndexed { idx, item ->
+            val blobUrl = item.blobUrl
+            val docIndex = item.docIndex
+            if (!blobUrl.isNullOrBlank()) {
+                wv.evaluateJavascript(
+                    BlobDownloaderBridge.buildBridgeCallForUrl(blobUrl, item.title, null),
+                    null
+                )
+            } else if (docIndex != null) {
+                wv.postDelayed({
+                    wv.evaluateJavascript(
+                        BlobDownloaderBridge.buildTriggerDocDownloadScript(docIndex),
+                        null
+                    )
+                }, (idx * 220L))
+            }
         }
     }
 
@@ -156,6 +180,7 @@ class WhatsAppWebSessionPool(context: Context) {
                 hasOpenChatStates[slot] = hasOpenChat
                 showingChatListStates[slot] = showingChatList
             },
+            onChatItemsScanned = { items -> currentOnChatItemsScanned(slot, items) },
             onBlobCaptured = { capture -> currentOnBlobCaptured(capture) },
             onHttpDownload = { url, userAgent, contentDisposition, mimeType ->
                 coroutineScope.launch {
@@ -195,6 +220,7 @@ fun WhatsAppWebWorkspaceScreen(
     activePin: String,
     stagedCaptureCount: Int,
     onOpenCaptureBatchSheet: () -> Unit,
+    onChatItemsScanned: (Int, List<ChatSelectableItem>) -> Unit,
     onBlobCaptured: (WhatsAppBlobCapture) -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -205,6 +231,7 @@ fun WhatsAppWebWorkspaceScreen(
     var autoFitScreen by rememberSaveable { mutableStateOf(true) }
 
     sessionPool.currentAutoFit = autoFitScreen
+    sessionPool.currentOnChatItemsScanned = onChatItemsScanned
     sessionPool.currentOnBlobCaptured = onBlobCaptured
     sessionPool.currentOnError = onError
 
@@ -294,6 +321,15 @@ fun WhatsAppWebWorkspaceScreen(
                                     )
                                 }
                             }
+
+                            Text(
+                                text = if (activePin.isNotBlank()) "PIN $activePin" else "Pair PIN",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                color = if (activePin.isNotBlank()) YvPrimary else YvMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
                         } else {
                             Image(
                                 painter = painterResource(id = R.drawable.ic_yv_logo),
@@ -302,31 +338,31 @@ fun WhatsAppWebWorkspaceScreen(
                                     .size(30.dp)
                                     .clip(RoundedCornerShape(6.dp))
                             )
-                        }
 
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.wa_workspace_short_title),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = YvInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = buildString {
-                                    if (activePin.isNotBlank()) {
-                                        append("PIN $activePin")
-                                    } else {
-                                        append("Pair PIN")
-                                    }
-                                    append(" · ")
-                                    append(if (autoFitScreen) "Mobile" else "Wide")
-                                },
-                                style = MaterialTheme.typography.bodySmall,
-                                color = if (activePin.isNotBlank()) YvPrimary else YvMuted,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = stringResource(R.string.wa_workspace_short_title),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = YvInk,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = buildString {
+                                        if (activePin.isNotBlank()) {
+                                            append("PIN $activePin")
+                                        } else {
+                                            append("Pair PIN")
+                                        }
+                                        append(" · ")
+                                        append(if (autoFitScreen) "Mobile" else "Wide")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (activePin.isNotBlank()) YvPrimary else YvMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
@@ -594,6 +630,7 @@ private fun createIsolatedWhatsAppWebView(
     onLoadingChanged: (Boolean) -> Unit,
     onCanGoBackChanged: (Boolean) -> Unit,
     onChatPaneStateChanged: (hasOpenChat: Boolean, showingChatList: Boolean) -> Unit,
+    onChatItemsScanned: (List<ChatSelectableItem>) -> Unit,
     onBlobCaptured: (WhatsAppBlobCapture) -> Unit,
     onHttpDownload: (String, String, String, String) -> Unit,
     onError: (String) -> Unit
@@ -645,6 +682,7 @@ private fun createIsolatedWhatsAppWebView(
         context = context.applicationContext,
         accountIndex = accountSlot,
         onCaptured = onBlobCaptured,
+        onChatItemsScanned = onChatItemsScanned,
         onChatPaneStateChanged = onChatPaneStateChanged,
         onError = onError
     )

@@ -76,6 +76,7 @@ import `in`.share.yourview.ui.SendToDesktopScreen
 import `in`.share.yourview.ui.ShareReviewBottomSheet
 import `in`.share.yourview.ui.UpdateAvailableDialog
 import `in`.share.yourview.ui.WhatsAppBlobBottomSheet
+import `in`.share.yourview.ui.WhatsAppChatSelectSheet
 import `in`.share.yourview.ui.WhatsAppWebWorkspaceScreen
 import `in`.share.yourview.ui.theme.Share2YVTheme
 import `in`.share.yourview.ui.theme.YvBorder
@@ -323,6 +324,7 @@ private fun Share2YVAppShell(
                             activePin = uiState.activePin,
                             stagedCaptureCount = uiState.whatsAppCapturedItems.size,
                             onOpenCaptureBatchSheet = viewModel::openWhatsAppCaptureSheet,
+                            onChatItemsScanned = viewModel::onWhatsAppChatItemsScanned,
                             onBlobCaptured = viewModel::onWhatsAppBlobCaptured,
                             onError = viewModel::showSnackbar
                         )
@@ -353,6 +355,23 @@ private fun Share2YVAppShell(
                 viewModel.showSnackbar("Enter or scan your 6-character Desktop PIN first.")
             },
             onDismiss = viewModel::dismissStagedBatch
+        )
+    }
+
+    if (uiState.scannedChatItems.isNotEmpty()) {
+        WhatsAppChatSelectSheet(
+            items = uiState.scannedChatItems,
+            activePin = uiState.activePin,
+            onPairPinFirst = {
+                viewModel.dismissChatSelectSheet()
+                navigateTopLevel(SendToDesktopRoute)
+                viewModel.showSnackbar("Enter or scan your 6-character Desktop PIN first.")
+            },
+            onConfirmSelected = { selected, bundleAsZip ->
+                viewModel.prepareChatSelectionBatch(selected.size, bundleAsZip)
+                whatsAppSessionPool.dispatchSelectedChatItems(uiState.scannedAccountSlot, selected)
+            },
+            onDismiss = viewModel::dismissChatSelectSheet
         )
     }
 

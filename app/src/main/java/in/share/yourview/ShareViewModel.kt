@@ -19,8 +19,10 @@ import `in`.share.yourview.network.AppUpdateInfo
 import `in`.share.yourview.network.DesktopHeartbeatResult
 import `in`.share.yourview.network.UpdateChecker
 import `in`.share.yourview.network.UploadRepository
+import `in`.share.yourview.webview.ChatSelectableItem
 import `in`.share.yourview.webview.WhatsAppBlobCapture
 import `in`.share.yourview.worker.UploadWorker
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -55,6 +57,8 @@ data class ShareUiState(
     val autoSendWhatsAppDownloads: Boolean = true,
     val transferHistory: List<TransferRecordEntity> = emptyList(),
     val stagedBatch: StagedShareBatch? = null,
+    val scannedChatItems: List<ChatSelectableItem> = emptyList(),
+    val scannedAccountSlot: Int = 1,
     val whatsAppCapturedItems: List<WhatsAppBlobCapture> = emptyList(),
     val whatsAppBundleAsZip: Boolean = false,
     val showWhatsAppCaptureSheet: Boolean = false,
@@ -70,6 +74,8 @@ private data class LocalTransientState(
     val connectionState: ConnectionState = ConnectionState.DISCONNECTED,
     val connectionMessage: String? = null,
     val stagedBatch: StagedShareBatch? = null,
+    val scannedChatItems: List<ChatSelectableItem> = emptyList(),
+    val scannedAccountSlot: Int = 1,
     val whatsAppCapturedItems: List<WhatsAppBlobCapture> = emptyList(),
     val whatsAppBundleAsZip: Boolean = false,
     val showWhatsAppCaptureSheet: Boolean = false,
@@ -87,6 +93,9 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
     private val updateChecker = UpdateChecker()
 
     private val transientState = MutableStateFlow(LocalTransientState())
+    private var pendingZipExpectedCount: Int = 0
+    private val pendingZipCaptures = mutableListOf<WhatsAppBlobCapture>()
+    private var pendingZipFlushJob: Job? = null
 
     val uiState: StateFlow<ShareUiState> = combine(
         pinStore.preferencesFlow,
@@ -104,6 +113,8 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
             autoSendWhatsAppDownloads = prefs.autoSendWhatsAppDownloads,
             transferHistory = history,
             stagedBatch = local.stagedBatch,
+            scannedChatItems = local.scannedChatItems,
+            scannedAccountSlot = local.scannedAccountSlot,
             whatsAppCapturedItems = local.whatsAppCapturedItems,
             whatsAppBundleAsZip = local.whatsAppBundleAsZip,
             showWhatsAppCaptureSheet = local.showWhatsAppCaptureSheet,
@@ -387,8 +398,74 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun onWhatsAppChatItemsScanned(accountSlot: Int, items: List<ChatSelectableItem>) {
+        transientState.update {
+            it.copy(
+                scannedChatItems = items,
+                scannedAccountSlot = accountSlot
+            )
+        }
+    }
+
+    fun dismissChatSelectSheet() {
+        transientState.update { it.copy(scannedChatItems = emptyList()) }
+    }
+
+    fun prepareChatSelectionBatch(expectedCount: Int, bundleAsZip: Boolean) {
+        transientState.update { it.copy(scannedChatItems = emptyList()) }
+        pendingZipFlushJob?.cancel()
+        pendingZipCaptures.clear()
+        if (bundleAsZip && expectedCount >= 2) {
+            pendingZipExpectedCount = expectedCount
+            pendingZipFlushJob = viewModelScope.launch {
+                delay(12_000L)
+                flushPendingZipCaptures()
+            }
+        } else {
+            pendingZipExpectedCount = 0
+        }
+    }
+
+    private suspend fun flushPendingZipCaptures() {
+        pendingZipFlushJob?.cancel()
+        pendingZipFlushJob = null
+        pendingZipExpectedCount = 0
+        val captured = pendingZipCaptures.toList()
+        pendingZipCaptures.clear()
+        if (captured.isEmpty()) return
+
+        val pin = uiState.value.activePin
+        if (!PinParser.isValidPin(pin)) return
+        val appContext = getApplication<Application>()
+        val staged = captured.map { c ->
+            StagedFileItem(
+                id = c.id,
+                displayName = c.fileName,
+                mimeType = c.mimeType,
+                sizeBytes = c.sizeBytes,
+                localFilePath = c.localFilePath
+            )
+        }
+        val toUpload = if (staged.size >= 2) {
+            val zipped = runCatching { ShareStagingHelper.bundleAsZip(appContext, staged) }.getOrNull()
+            if (zipped != null) listOf(zipped) else staged
+        } else {
+            staged
+        }
+        enqueueUploads(toUpload, pin)
+        showSnackbar("Sending ${toUpload.first().displayName} (${captured.size} files) to Desktop $pin")
+    }
+
     fun onWhatsAppBlobCaptured(capture: WhatsAppBlobCapture) {
         val state = uiState.value
+        if (pendingZipExpectedCount > 0 && PinParser.isValidPin(state.activePin)) {
+            pendingZipCaptures.add(capture)
+            if (pendingZipCaptures.size >= pendingZipExpectedCount) {
+                viewModelScope.launch { flushPendingZipCaptures() }
+            }
+            return
+        }
+
         if (state.autoSendWhatsAppDownloads && PinParser.isValidPin(state.activePin)) {
             viewModelScope.launch {
                 val item = StagedFileItem(

@@ -21,8 +21,10 @@
 
     <!-- Quick Actions -->
     <string name="quick_actions_title">Quick Send Tools</string>
-    <string name="pick_files_btn">Pick Files &amp; Media</string>
-    <string name="pick_files_subtitle">Images, PDFs, Office docs, audio, ZIPs</string>
+    <string name="pick_media_multi_btn">Pick Photos &amp; Videos (Multi)</string>
+    <string name="pick_media_multi_subtitle">Tap multiple photos &amp; videos with checkboxes</string>
+    <string name="pick_files_btn">Pick Any Files (PDF, Docs, ZIP)</string>
+    <string name="pick_files_subtitle">PDFs, Word, Excel, audio, ZIPs (long-press for multi)</string>
     <string name="clipboard_push_btn">Send Copied Clipboard Text to Desktop</string>
     <string name="clipboard_empty_msg">Clipboard has no text to send.</string>
     <string name="instant_mode_title">Zero-Tap Instant Send</string>
@@ -71,7 +73,8 @@
     <string name="wa_fit_auto">Auto Fit</string>
     <string name="wa_fit_wide">Wide View</string>
     <string name="wa_grab_chat_media">Grab Chat Files</string>
-    <string name="wa_grab_chat_media_short">Grab Files</string>
+    <string name="wa_grab_chat_media_short">Select</string>
+    <string name="wa_select_sheet_title">Select Chat Files</string>
     <string name="wa_workspace_short_title">WhatsApp</string>
     <string name="wa_chats_back">Chats</string>
 

@@ -113,6 +113,7 @@ class ExampleUnitTest {
         assertTrue(js.contains("onSessionStorageCleared"))
         assertTrue(js.contains("hasAuthLocalStorageKeys"))
         assertTrue(js.contains("window.__yvCaptureSessionSnapshot"))
+        assertTrue(js.contains("hasStrongIdleSplashText"))
 
         val escapedCall = `in`.share.yourview.webview.BlobDownloaderBridge.buildBridgeCallForUrl(
             "blob:https://web.whatsapp.com/123",

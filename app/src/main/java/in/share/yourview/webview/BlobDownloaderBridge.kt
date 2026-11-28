@@ -2020,11 +2020,18 @@ class BlobDownloaderBridge(
                     if (el.querySelector && el.querySelector('#main, #pane-side, [role="textbox"], [contenteditable="true"], footer, input')) {
                         return false;
                     }
-                    if (el.querySelector && el.querySelector('[role="row"], [role="listitem"], [role="gridcell"], [data-icon*="back" i], [data-icon="x"], [data-icon="x-alt"]')) {
+                    if (el.querySelector && el.querySelector('header [data-icon*="back" i], header [aria-label*="Back" i], [data-icon*="back" i]')) {
                         return false;
                     }
                     var txt = (el.innerText || el.textContent || '').trim();
-                    var hasIdleText = /Send and receive messages without keeping your phone online|Download WhatsApp|Get WhatsApp for|End-to-end encrypted|Use WhatsApp on up to|Click on a contact to view|Your personal calls are end-to-end encrypted|Make calls from WhatsApp Web|Stay updated on topics|Discover channels|Select a chat|Share status updates|Create a community|Stay connected with a community/i.test(txt);
+                    var hasStrongIdleSplashText = /Download WhatsApp for (Windows|Mac)|Get extra features like voice and video calling|Send and receive messages without keeping your phone online|Use WhatsApp on up to \d+ linked devices|Click on a contact to view|Your personal calls are end-to-end encrypted|Make calls from WhatsApp Web|Stay updated on topics|Discover channels|Share status updates|Create a community|Stay connected with a community/i.test(txt);
+                    if (hasStrongIdleSplashText && txt.length < 700) {
+                        return true;
+                    }
+                    if (el.querySelector && el.querySelector('[role="row"], [role="listitem"], [role="gridcell"], [data-icon="x"], [data-icon="x-alt"]')) {
+                        return false;
+                    }
+                    var hasIdleText = /Download WhatsApp|Get WhatsApp for|End-to-end encrypted|Select a chat/i.test(txt);
                     var hasHeader = !!(el.querySelector && el.querySelector('header'));
                     if (hasIdleText && !hasHeader) return true;
                     var hasInteractiveAction = !!(el.querySelector && el.querySelector('button, [role="button"], a[href], img, video'));
@@ -2407,15 +2414,12 @@ class BlobDownloaderBridge(
                             var activeTab = detectSelectedNavTab(bestNav || navEl);
                             var paneKids = paneRoot.children;
                             var activeDrawers = [];
-                            var fallbackSide = null;
                             for (var s = 0; s < paneKids.length; s++) {
                                 var sc = paneKids[s];
                                 if (sc === bestNav || sc === mainCol) continue;
                                 if (isPortalOrEmptyMount(sc) || isElementHiddenByWhatsApp(sc)) continue;
                                 if (!isIdleDesktopSplash(sc)) {
                                     activeDrawers.push(sc);
-                                } else if (!fallbackSide) {
-                                    fallbackSide = sc;
                                 }
                             }
 
@@ -2435,8 +2439,6 @@ class BlobDownloaderBridge(
                                 } else if (!sideCol) {
                                     sideCol = nonPaneSideDrawer || activeDrawers[0];
                                 }
-                            } else if (!sideCol) {
-                                sideCol = fallbackSide;
                             }
 
                             if (!mainCol && mainPane) {
@@ -2591,6 +2593,7 @@ class BlobDownloaderBridge(
                 }, true);
 
                 window.__yvScheduleLayoutUpdate = scheduleLayoutUpdate;
+                window.__yvUpdateLayoutNow = updateResponsiveLayout;
 
                 function dispatchEscapeTo(targetEl) {
                     try {

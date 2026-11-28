@@ -918,10 +918,8 @@ fun WhatsAppWebWorkspaceScreen(
                                 if (becameVisible) {
                                     wv.onResume()
                                     wv.resumeTimers()
-                                    wv.evaluateJavascript(
-                                        "window.__yvEnsureBridgeObservers && window.__yvEnsureBridgeObservers(); window.__yvScheduleLayoutUpdate && window.__yvScheduleLayoutUpdate();",
-                                        null
-                                    )
+                                    wv.evaluateJavascript(BlobDownloaderBridge.BRIDGE_JS_SCRIPT, null)
+                                    wv.evaluateJavascript(BlobDownloaderBridge.buildResponsiveModeScript(autoFitScreen), null)
                                 }
                             }
                         )

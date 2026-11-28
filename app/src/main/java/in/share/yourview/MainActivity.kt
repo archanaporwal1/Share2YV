@@ -174,8 +174,9 @@ private fun Share2YVAppShell(
                     viewModel.checkForAppUpdate(userInitiated = false)
                     whatsAppSessionPool.resumeActive()
                 }
-                Lifecycle.Event.ON_PAUSE -> {
-                    whatsAppSessionPool.flushAllCookies()
+                Lifecycle.Event.ON_PAUSE,
+                Lifecycle.Event.ON_STOP -> {
+                    whatsAppSessionPool.persistAllSessions()
                 }
                 else -> Unit
             }

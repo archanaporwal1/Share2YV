@@ -120,6 +120,11 @@ object ShareStagingHelper {
             zos.finish()
         }
 
+        if (usedEntryNames.isEmpty()) {
+            zipFile.delete()
+            error("No readable files available to bundle")
+        }
+
         // Remove individual temp files once safely archived
         items.forEach { File(it.localFilePath).delete() }
 

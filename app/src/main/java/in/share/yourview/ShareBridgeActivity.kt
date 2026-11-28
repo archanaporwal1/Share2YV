@@ -65,7 +65,7 @@ class ShareBridgeActivity : ComponentActivity() {
                     for (uri in collectedUris) {
                         ShareStagingHelper.stageUri(appContext, uri)?.let { stagedItems.add(it) }
                     }
-                    val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+                    val sharedText = extractSharedText(incoming)
                     if (!sharedText.isNullOrBlank() &&
                         collectedUris.none { it.toString() == sharedText } &&
                         stagedItems.none { it.displayName == sharedText }
@@ -79,7 +79,7 @@ class ShareBridgeActivity : ComponentActivity() {
                     for (uri in collectedUris) {
                         ShareStagingHelper.stageUri(appContext, uri)?.let { stagedItems.add(it) }
                     }
-                    val extraText = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+                    val extraText = extractSharedText(incoming)
                     if (!extraText.isNullOrBlank() &&
                         collectedUris.none { it.toString() == extraText } &&
                         stagedItems.none { it.displayName == extraText }
@@ -143,6 +143,17 @@ class ShareBridgeActivity : ComponentActivity() {
                 finish()
             }
         }
+    }
+
+    private fun extractSharedText(intent: Intent): String? {
+        val extra = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()?.trim()
+        if (!extra.isNullOrEmpty()) return extra
+        val clip = intent.clipData ?: return null
+        for (i in 0 until clip.itemCount) {
+            val text = clip.getItemAt(i)?.text?.toString()?.trim()
+            if (!text.isNullOrEmpty()) return text
+        }
+        return null
     }
 
     private fun collectClipDataUris(intent: Intent, out: MutableSet<Uri>) {

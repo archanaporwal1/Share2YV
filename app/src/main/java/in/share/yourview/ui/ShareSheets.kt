@@ -63,7 +63,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -473,24 +478,34 @@ fun WhatsAppBlobBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     val hasValidPin = PinParser.isValidPin(activePin)
     val totalBytes = captures.sumOf { it.sizeBytes }
-    var pendingSaveCapture by remember { mutableStateOf<WhatsAppBlobCapture?>(null) }
+    var pendingSavePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingSaveName by rememberSaveable { mutableStateOf<String?>(null) }
 
     val saveDocumentLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.CreateDocument("*/*")
     ) { destUri ->
-        val capture = pendingSaveCapture
-        pendingSaveCapture = null
-        if (destUri != null && capture != null) {
-            runCatching {
-                val src = File(capture.localFilePath)
-                context.contentResolver.openOutputStream(destUri)?.use { out ->
-                    src.inputStream().use { input -> input.copyTo(out) }
-                } ?: error("Cannot write destination file")
-                Toast.makeText(context, "Saved ${capture.fileName}", Toast.LENGTH_SHORT).show()
-            }.onFailure {
-                Toast.makeText(context, "Failed to save ${capture.fileName}", Toast.LENGTH_SHORT).show()
+        val srcPath = pendingSavePath
+        val fileName = pendingSaveName
+        pendingSavePath = null
+        pendingSaveName = null
+        if (destUri != null && !srcPath.isNullOrBlank() && !fileName.isNullOrBlank()) {
+            coroutineScope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val src = File(srcPath)
+                        context.contentResolver.openOutputStream(destUri)?.use { out ->
+                            src.inputStream().use { input -> input.copyTo(out) }
+                        } ?: error("Cannot write destination file")
+                    }.isSuccess
+                }
+                Toast.makeText(
+                    context,
+                    if (saved) "Saved $fileName" else "Failed to save $fileName",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
     }
@@ -583,7 +598,8 @@ fun WhatsAppBlobBottomSheet(
                             }
                             IconButton(
                                 onClick = {
-                                    pendingSaveCapture = capture
+                                    pendingSavePath = capture.localFilePath
+                                    pendingSaveName = capture.fileName
                                     saveDocumentLauncher.launch(capture.fileName)
                                 },
                                 modifier = Modifier.size(48.dp)

@@ -6,6 +6,8 @@ import android.os.Looper
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.MimeTypeMap
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import java.io.BufferedOutputStream
 import java.io.File
@@ -45,6 +47,8 @@ class BlobDownloaderBridge(
     private val onChatItemsScanned: (List<ChatSelectableItem>, Boolean) -> Unit = { _, _ -> },
     private val onChatPaneStateChanged: (hasOpenChat: Boolean, showingChatList: Boolean) -> Unit = { _, _ -> },
     private val onExternalUrl: (String) -> Unit = {},
+    private val onSessionStorageSnapshot: (jsonPayload: String, isLoggedIn: Boolean) -> Unit = { _, _ -> },
+    private val onSessionStorageCleared: () -> Unit = {},
     private val onError: (String) -> Unit
 ) {
 
@@ -182,6 +186,16 @@ class BlobDownloaderBridge(
     }
 
     @JavascriptInterface
+    fun onSessionStorageSnapshot(jsonPayload: String, isLoggedIn: Boolean) {
+        mainHandler.post { onSessionStorageSnapshot(jsonPayload, isLoggedIn) }
+    }
+
+    @JavascriptInterface
+    fun onSessionStorageCleared() {
+        mainHandler.post { onSessionStorageCleared() }
+    }
+
+    @JavascriptInterface
     fun onCaptureError(message: String) {
         notifyError(message.ifBlank { "Unable to capture WhatsApp Web file." })
     }
@@ -243,6 +257,92 @@ class BlobDownloaderBridge(
             return "window.__yvTriggerDocDownload && window.__yvTriggerDocDownload($idxVal, '$safeId', $syVal, '$safeTitle');"
         }
 
+        fun buildCaptureSessionSnapshotScript(): String {
+            return "window.__yvCaptureSessionSnapshot && window.__yvCaptureSessionSnapshot(true);"
+        }
+
+        fun buildDocumentStartLocalStorageScript(localStorageMap: Map<String, String>): String {
+            if (localStorageMap.isEmpty()) return ""
+            val mapJson = Json.encodeToString(localStorageMap)
+            val quotedJson = Json.encodeToString(mapJson)
+            return """
+                (function() {
+                    try {
+                        if (window.name === '__yvLoggedOut') return;
+                        if (window.location && window.location.origin && window.location.origin !== 'https://web.whatsapp.com') return;
+                        if (!window.localStorage) return;
+                        var cached = JSON.parse($quotedJson);
+                        if (!cached || typeof cached !== 'object') return;
+                        var authKeys = ['WASecretBundle', 'WAToken1', 'WAToken2', 'WANoiseInfo', 'last-wid-md'];
+                        var cacheHasAuth = false;
+                        var liveHasAuth = false;
+                        for (var i = 0; i < authKeys.length; i++) {
+                            var ak = authKeys[i];
+                            if (cached[ak]) cacheHasAuth = true;
+                            if (window.localStorage.getItem(ak)) liveHasAuth = true;
+                        }
+                        var keys = Object.keys(cached);
+                        for (var j = 0; j < keys.length; j++) {
+                            var k = keys[j];
+                            var val = cached[k];
+                            if (typeof val === 'string') {
+                                if ((cacheHasAuth && !liveHasAuth) || window.localStorage.getItem(k) === null) {
+                                    window.localStorage.setItem(k, val);
+                                }
+                            }
+                        }
+                        window.__yvRestoredFromCache = true;
+                    } catch (e) {}
+                })();
+            """.trimIndent()
+        }
+
+        fun buildFallbackRestoreLocalStorageScript(localStorageMap: Map<String, String>): String {
+            if (localStorageMap.isEmpty()) return ""
+            val mapJson = Json.encodeToString(localStorageMap)
+            val quotedJson = Json.encodeToString(mapJson)
+            return """
+                (function() {
+                    try {
+                        if (window.name === '__yvLoggedOut') return;
+                        if (window.location && window.location.origin && window.location.origin !== 'https://web.whatsapp.com') return;
+                        if (!window.localStorage) return;
+                        var cached = JSON.parse($quotedJson);
+                        if (!cached || typeof cached !== 'object') return;
+                        var authKeys = ['WASecretBundle', 'WAToken1', 'WAToken2', 'WANoiseInfo', 'last-wid-md'];
+                        var cacheHasAuth = false;
+                        var liveHasAuth = false;
+                        for (var i = 0; i < authKeys.length; i++) {
+                            var ak = authKeys[i];
+                            if (cached[ak]) cacheHasAuth = true;
+                            if (window.localStorage.getItem(ak)) liveHasAuth = true;
+                        }
+                        var restoredAuth = false;
+                        var keys = Object.keys(cached);
+                        for (var j = 0; j < keys.length; j++) {
+                            var k = keys[j];
+                            var val = cached[k];
+                            if (typeof val === 'string') {
+                                if ((cacheHasAuth && !liveHasAuth) || window.localStorage.getItem(k) === null) {
+                                    window.localStorage.setItem(k, val);
+                                    if (authKeys.indexOf(k) >= 0) restoredAuth = true;
+                                }
+                            }
+                        }
+                        window.__yvRestoredFromCache = true;
+                        if (restoredAuth && !liveHasAuth && !window.__yvReloadedAfterStorageRestore && !document.querySelector('#pane-side, #main')) {
+                            window.__yvReloadedAfterStorageRestore = true;
+                            setTimeout(function() {
+                                if (!document.querySelector('#pane-side, #main')) {
+                                    window.location.reload();
+                                }
+                            }, 120);
+                        }
+                    } catch (e) {}
+                })();
+            """.trimIndent()
+        }
+
         private fun escapeJs(value: String): String {
             return value
                 .replace("\\", "\\\\")
@@ -263,6 +363,51 @@ class BlobDownloaderBridge(
                 function isLoggedInWorkspacePresent() {
                     return !!(document.querySelector('#pane-side') || document.querySelector('#main'));
                 }
+
+                function hasAuthLocalStorageKeys() {
+                    try {
+                        if (!window.localStorage) return false;
+                        return !!(
+                            window.localStorage.getItem('WASecretBundle') ||
+                            window.localStorage.getItem('WAToken1') ||
+                            window.localStorage.getItem('WAToken2') ||
+                            window.localStorage.getItem('WANoiseInfo') ||
+                            window.localStorage.getItem('last-wid-md')
+                        );
+                    } catch (e) {
+                        return false;
+                    }
+                }
+
+                function captureSessionSnapshot(force) {
+                    try {
+                        if (!window.$JS_INTERFACE_NAME || !window.localStorage) return;
+                        var now = Date.now();
+                        if (!force && window.__yvLastSessionCaptureMs && (now - window.__yvLastSessionCaptureMs) < 400) {
+                            return;
+                        }
+                        window.__yvLastSessionCaptureMs = now;
+                        var loggedIn = !!(isLoggedInWorkspacePresent() || hasAuthLocalStorageKeys());
+                        if (loggedIn) {
+                            window.__yvWasLoggedInEver = true;
+                            if (window.name === '__yvLoggedOut') {
+                                window.name = '';
+                            }
+                        }
+                        var data = {};
+                        for (var i = 0; i < window.localStorage.length; i++) {
+                            var key = window.localStorage.key(i);
+                            if (!key) continue;
+                            var val = window.localStorage.getItem(key);
+                            if (typeof val === 'string' && val.length <= 524288) {
+                                data[key] = val;
+                            }
+                        }
+                        window.$JS_INTERFACE_NAME.onSessionStorageSnapshot(JSON.stringify(data), loggedIn);
+                    } catch (e) {}
+                }
+
+                window.__yvCaptureSessionSnapshot = captureSessionSnapshot;
 
                 window.__yvEnsureBridgeObservers = function() {
                     try {
@@ -325,11 +470,15 @@ class BlobDownloaderBridge(
                         });
                     }
                     document.addEventListener('visibilitychange', function(ev) {
+                        if (origVisDesc && origVisDesc.get && origVisDesc.get.call(document) === 'hidden') {
+                            captureSessionSnapshot(true);
+                        }
                         if (!isLoggedInWorkspacePresent()) {
                             ev.stopImmediatePropagation();
                         }
                     }, true);
                     window.addEventListener('pagehide', function(ev) {
+                        captureSessionSnapshot(true);
                         if (!isLoggedInWorkspacePresent()) {
                             ev.stopImmediatePropagation();
                         }
@@ -340,6 +489,59 @@ class BlobDownloaderBridge(
                         }
                     }, true);
                 } catch (e) {}
+
+                if (!window.__yvStorageHooked && typeof Storage !== 'undefined' && Storage.prototype) {
+                    window.__yvStorageHooked = true;
+                    try {
+                        var origSetItem = Storage.prototype.setItem;
+                        var origRemoveItem = Storage.prototype.removeItem;
+                        var origClear = Storage.prototype.clear;
+                        var scheduleSnapshot = function() {
+                            if (window.__yvSessionSaveTimer) clearTimeout(window.__yvSessionSaveTimer);
+                            window.__yvSessionSaveTimer = setTimeout(function() {
+                                window.__yvSessionSaveTimer = null;
+                                captureSessionSnapshot(true);
+                            }, 550);
+                        };
+                        Storage.prototype.setItem = function(key, val) {
+                            origSetItem.apply(this, arguments);
+                            if (this === window.localStorage) {
+                                scheduleSnapshot();
+                            }
+                        };
+                        Storage.prototype.removeItem = function(key) {
+                            var wasLogged = !!window.__yvWasLoggedInEver;
+                            origRemoveItem.apply(this, arguments);
+                            if (this === window.localStorage) {
+                                if (wasLogged && !hasAuthLocalStorageKeys() && !isLoggedInWorkspacePresent()) {
+                                    window.__yvWasLoggedInEver = false;
+                                    window.name = '__yvLoggedOut';
+                                    if (window.__yvSessionSaveTimer) clearTimeout(window.__yvSessionSaveTimer);
+                                    window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.onSessionStorageCleared();
+                                } else {
+                                    scheduleSnapshot();
+                                }
+                            }
+                        };
+                        Storage.prototype.clear = function() {
+                            var wasLogged = !!window.__yvWasLoggedInEver;
+                            origClear.apply(this, arguments);
+                            if (this === window.localStorage) {
+                                if (wasLogged) {
+                                    window.__yvWasLoggedInEver = false;
+                                    window.name = '__yvLoggedOut';
+                                    if (window.__yvSessionSaveTimer) clearTimeout(window.__yvSessionSaveTimer);
+                                    window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.onSessionStorageCleared();
+                                }
+                            }
+                        };
+                        setInterval(function() {
+                            if (isLoggedInWorkspacePresent() || hasAuthLocalStorageKeys()) {
+                                captureSessionSnapshot(false);
+                            }
+                        }, 20000);
+                    } catch (e) {}
+                }
 
                 var origCreateObjectURL = URL.createObjectURL;
                 if (origCreateObjectURL) {
@@ -1187,20 +1389,22 @@ class BlobDownloaderBridge(
                             pointer-events: auto !important;
                             z-index: 1 !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-shell="1"] > [data-yv-role="side"] {
-                            height: 0 !important;
-                        }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="subactive"] {
+                            position: relative !important;
+                            left: auto !important;
                             flex: 1 1 0% !important;
                             width: 100vw !important;
                             min-width: 100vw !important;
                             max-width: 100vw !important;
                             height: 100% !important;
                             min-height: 0 !important;
+                            max-height: 100% !important;
                             box-sizing: border-box !important;
                             overflow-x: hidden !important;
+                            overflow-y: auto !important;
                             visibility: visible !important;
                             pointer-events: auto !important;
+                            z-index: 5 !important;
                         }
                         /* Constrain inner horizontal widths WITHOUT stretching vertical header/search flex heights */
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] > div:not([data-yv-role="subhidden"]):not([data-yv-role="promo"]),
@@ -1221,13 +1425,13 @@ class BlobDownloaderBridge(
                             width: 100% !important;
                             min-width: 0 !important;
                             max-width: 100% !important;
-                            overflow: hidden !important;
+                            overflow-x: hidden !important;
                             box-sizing: border-box !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="gridcell"] {
                             min-width: 0 !important;
                             max-width: 100% !important;
-                            overflow: hidden !important;
+                            overflow-x: hidden !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="row"] [title],
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="listitem"] [title] {
@@ -1235,6 +1439,13 @@ class BlobDownloaderBridge(
                             max-width: 100% !important;
                             overflow: hidden !important;
                             text-overflow: ellipsis !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [contenteditable="true"],
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="textbox"],
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] input {
+                            min-width: 0 !important;
+                            max-width: 100% !important;
+                            box-sizing: border-box !important;
                         }
 
                         /* Bottom Workspace Navigation Bar */
@@ -1428,15 +1639,29 @@ class BlobDownloaderBridge(
                             word-break: break-word !important;
                         }
                         html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] > div,
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] > div > div,
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] section,
                         html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] footer,
                         html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] header,
                         html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] [role="row"],
                         html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] [role="listitem"],
                         html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] [role="gridcell"],
                         html.yv-mobile-fit [role="dialog"],
-                        html.yv-mobile-fit [data-animate-modal-popup="true"] {
+                        html.yv-mobile-fit [role="dialog"] > div,
+                        html.yv-mobile-fit [role="dialog"] > div > div,
+                        html.yv-mobile-fit [data-animate-modal-popup="true"],
+                        html.yv-mobile-fit [data-animate-modal-popup="true"] > div,
+                        html.yv-mobile-fit [data-animate-modal-popup="true"] > div > div {
                             max-width: 100vw !important;
                             min-width: 0 !important;
+                            box-sizing: border-box !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] input,
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] textarea,
+                        html.yv-mobile-fit [role="dialog"] input,
+                        html.yv-mobile-fit [data-animate-modal-popup="true"] input {
+                            min-width: 0 !important;
+                            max-width: 100% !important;
                             box-sizing: border-box !important;
                         }
                         html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] img,
@@ -1456,11 +1681,13 @@ class BlobDownloaderBridge(
                             touch-action: manipulation !important;
                         }
                         html.yv-mobile-fit [data-animate-dropdown="true"],
-                        html.yv-mobile-fit [role="menu"] {
+                        html.yv-mobile-fit [role="menu"],
+                        html.yv-mobile-fit [role="listbox"] {
                             max-width: calc(100vw - 16px) !important;
                             max-height: 75vh !important;
                             overflow-y: auto !important;
                             box-sizing: border-box !important;
+                            z-index: 90 !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main .message-in,
@@ -1517,6 +1744,7 @@ class BlobDownloaderBridge(
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > div > footer {
                             padding: 4px 6px 6px 6px !important;
                             min-height: 0 !important;
+                            overflow: visible !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] [title],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] span,
@@ -1720,11 +1948,13 @@ class BlobDownloaderBridge(
                     }
                 }
 
-                function clearSubRolesInside(container) {
+                function clearSubRolesInside(container, keepMap) {
                     if (!container) return;
                     var subs = container.querySelectorAll('[data-yv-role="subactive"], [data-yv-role="subhidden"]');
                     for (var i = 0; i < subs.length; i++) {
-                        subs[i].removeAttribute('data-yv-role');
+                        var el = subs[i];
+                        if (keepMap && keepMap.indexOf(el) !== -1) continue;
+                        el.removeAttribute('data-yv-role');
                     }
                 }
 
@@ -1733,38 +1963,72 @@ class BlobDownloaderBridge(
                     if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return true;
                     var st = window.getComputedStyle(el);
                     if (st.display === 'none') return true;
+                    var role = el.getAttribute('data-yv-role');
+                    if (role !== 'subhidden' && role !== 'splash' && role !== 'side' && role !== 'main') {
+                        if (st.visibility === 'hidden' || st.opacity === '0') return true;
+                    }
+                    return false;
+                }
+
+                function isPortalOrEmptyMount(el) {
+                    if (!el) return true;
+                    if (el.tagName === 'SPAN') return true;
+                    if (!el.firstElementChild && !(el.textContent || '').trim()) return true;
+                    var rect = el.getBoundingClientRect();
+                    if (rect.height < 120 && rect.width < 120) return true;
                     return false;
                 }
 
                 function isActiveDrawerCandidate(el, paneSide) {
-                    if (!el || isElementHiddenByWhatsApp(el) || isIdleDesktopSplash(el)) return false;
+                    if (!el || isPortalOrEmptyMount(el) || isElementHiddenByWhatsApp(el) || isIdleDesktopSplash(el)) return false;
                     if (paneSide && (el === paneSide || el.contains(paneSide))) return false;
-                    return true;
+                    return !!(el.querySelector && el.querySelector('header, button, [role="button"], [role="row"], [role="listitem"], [role="textbox"], [contenteditable="true"], input, img, video'));
+                }
+
+                function ensureOpaqueDrawerSurface(drawerEl) {
+                    try {
+                        if (!drawerEl) return;
+                        var st = window.getComputedStyle(drawerEl);
+                        var bg = st.backgroundColor || '';
+                        if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') {
+                            var sample = document.querySelector('#pane-side, #main, #app > div, body');
+                            var sampleBg = sample ? window.getComputedStyle(sample).backgroundColor : '';
+                            if (!sampleBg || sampleBg === 'transparent' || sampleBg === 'rgba(0, 0, 0, 0)') {
+                                sampleBg = '#ffffff';
+                            }
+                            drawerEl.style.backgroundColor = sampleBg;
+                        }
+                    } catch (e) {}
                 }
 
                 function hasVisibleOverlayModal() {
                     var modals = document.querySelectorAll('[data-testid*="media-viewer" i], [data-animate-modal-popup="true"], [role="dialog"]');
                     for (var i = 0; i < modals.length; i++) {
                         var m = modals[i];
+                        if (m.getAttribute('data-yv-role') === 'splash') continue;
                         if (isElementHiddenByWhatsApp(m)) continue;
                         var r = m.getBoundingClientRect();
-                        if (r.height > 60 && r.width > 80) return m;
+                        if (r.height > 80 && r.width > 100 && (m.querySelector('button, [role="button"], input, [contenteditable="true"], img, video') || (m.innerText || '').trim().length > 0)) {
+                            return m;
+                        }
                     }
                     return null;
                 }
 
                 function isIdleDesktopSplash(el) {
                     if (!el) return true;
-                    if (el.querySelector && el.querySelector('#main, #pane-side, [role="textbox"], [contenteditable="true"], footer')) {
+                    if (el.querySelector && el.querySelector('#main, #pane-side, [role="textbox"], [contenteditable="true"], footer, input')) {
+                        return false;
+                    }
+                    if (el.querySelector && el.querySelector('[role="row"], [role="listitem"], [role="gridcell"], [data-icon*="back" i], [data-icon="x"], [data-icon="x-alt"]')) {
                         return false;
                     }
                     var txt = (el.innerText || el.textContent || '').trim();
                     var hasIdleText = /Send and receive messages without keeping your phone online|Download WhatsApp|Get WhatsApp for|End-to-end encrypted|Use WhatsApp on up to|Click on a contact to view|Your personal calls are end-to-end encrypted|Make calls from WhatsApp Web|Stay updated on topics|Discover channels|Select a chat|Share status updates|Create a community|Stay connected with a community/i.test(txt);
-                    var hasInteractiveList = !!(el.querySelector && el.querySelector('[role="row"], [role="listitem"], [role="gridcell"], input[type="text"], input[type="search"]'));
-                    var hasInteractiveAction = !!(el.querySelector && el.querySelector('button, [role="button"], a[href], img, video'));
                     var hasHeader = !!(el.querySelector && el.querySelector('header'));
-                    if (hasIdleText && !hasInteractiveList && !hasHeader) return true;
-                    if (!hasInteractiveList && !hasInteractiveAction && !hasHeader && txt.length < 320) return true;
+                    if (hasIdleText && !hasHeader) return true;
+                    var hasInteractiveAction = !!(el.querySelector && el.querySelector('button, [role="button"], a[href], img, video'));
+                    if (!hasInteractiveAction && !hasHeader && txt.length < 320) return true;
                     return false;
                 }
 
@@ -1792,6 +2056,9 @@ class BlobDownloaderBridge(
                             parts.push(icons[i].getAttribute('aria-label') || '');
                             parts.push(icons[i].getAttribute('title') || '');
                         }
+                        if (parts.join('').trim() === '' && btn.querySelector('img')) {
+                            parts.push('profile');
+                        }
                     }
                     return parts.join(' ').toLowerCase();
                 }
@@ -1806,7 +2073,7 @@ class BlobDownloaderBridge(
                     if (/chat/i.test(lbl)) return 'chats';
                     if (/setting/i.test(lbl)) return 'settings';
                     if (/profile|account/i.test(lbl)) return 'profile';
-                    if (/media|gallery|archived/i.test(lbl)) return 'media';
+                    if (/media|gallery|archived|starred/i.test(lbl)) return 'media';
                     return '';
                 }
 
@@ -1827,9 +2094,19 @@ class BlobDownloaderBridge(
                     return window.__yvActiveTabHint || 'chats';
                 }
 
+                function isFullHeightPanel(ch, minHeight) {
+                    if (!ch || isPortalOrEmptyMount(ch) || isElementHiddenByWhatsApp(ch)) return false;
+                    var kr = ch.getBoundingClientRect();
+                    return kr.height >= minHeight && kr.width > 40;
+                }
+
                 function resolveNestedSplitInsideSide(sideCol, activeTab, paneSide) {
-                    clearSubRolesInside(sideCol);
-                    if (!sideCol || !sideCol.children) return;
+                    if (!sideCol || !sideCol.children) {
+                        clearSubRolesInside(sideCol, []);
+                        return false;
+                    }
+                    var minPanelH = Math.max(200, Math.round(window.innerHeight * 0.4));
+                    var activeEl = document.activeElement;
                     var containers = [sideCol];
                     for (var d = 0; d < sideCol.children.length; d++) {
                         containers.push(sideCol.children[d]);
@@ -1837,43 +2114,74 @@ class BlobDownloaderBridge(
                     for (var ci = 0; ci < containers.length; ci++) {
                         var box = containers[ci];
                         if (!box || !box.children || box.children.length < 2) continue;
-                        var st = window.getComputedStyle(box);
-                        var isRow = (st.display === 'flex' || st.display === 'inline-flex') && (st.flexDirection === 'row' || st.flexDirection === 'row-reverse');
-                        var isGrid = st.display === 'grid' || st.display === 'inline-grid';
-                        if (!isRow && !isGrid) continue;
-
                         var tallKids = [];
                         for (var k = 0; k < box.children.length; k++) {
                             var ch = box.children[k];
-                            if (isElementHiddenByWhatsApp(ch)) continue;
-                            var kr = ch.getBoundingClientRect();
-                            if (kr.height >= Math.max(180, window.innerHeight * 0.35) && kr.width > 40) {
+                            if (ch.getAttribute('data-yv-role') === 'promo') continue;
+                            if (isFullHeightPanel(ch, minPanelH)) {
                                 tallKids.push(ch);
                             }
                         }
                         if (tallKids.length < 2) continue;
 
                         var chosen = null;
-                        if (activeTab === 'chats' && paneSide) {
+                        // 1) Never hide the panel currently holding keyboard focus!
+                        if (activeEl && activeEl !== document.body) {
+                            for (var f = 0; f < tallKids.length; f++) {
+                                if (tallKids[f] === activeEl || tallKids[f].contains(activeEl)) {
+                                    chosen = tallKids[f];
+                                    break;
+                                }
+                            }
+                        }
+                        // 2) If a newly opened drawer/view (New Chat, Own Profile, Settings, Archived, Status, Channels) sits beside #pane-side, show it!
+                        if (!chosen) {
+                            for (var b = tallKids.length - 1; b >= 0; b--) {
+                                var cand = tallKids[b];
+                                var isPaneHost = paneSide && (cand === paneSide || cand.contains(paneSide));
+                                if (!isPaneHost && !isIdleDesktopSplash(cand)) {
+                                    chosen = cand;
+                                    break;
+                                }
+                            }
+                        }
+                        // 3) Otherwise show #pane-side if present
+                        if (!chosen && paneSide) {
                             for (var a = 0; a < tallKids.length; a++) {
                                 if (tallKids[a] === paneSide || tallKids[a].contains(paneSide)) {
                                     chosen = tallKids[a];
                                     break;
                                 }
                             }
-                        } else if (activeTab !== 'chats') {
-                            for (var b = tallKids.length - 1; b >= 0; b--) {
-                                if ((!paneSide || !tallKids[b].contains(paneSide)) && !isIdleDesktopSplash(tallKids[b])) {
-                                    chosen = tallKids[b];
-                                    break;
-                                }
-                            }
                         }
                         if (!chosen) chosen = tallKids[tallKids.length - 1];
+
+                        clearSubRolesInside(sideCol, tallKids);
                         for (var m = 0; m < tallKids.length; m++) {
                             setRoleAttr(tallKids[m], tallKids[m] === chosen ? 'subactive' : 'subhidden');
                         }
-                        return;
+                        var isNonPaneSubActive = !paneSide || (chosen !== paneSide && !chosen.contains(paneSide));
+                        return isNonPaneSubActive;
+                    }
+                    clearSubRolesInside(sideCol, []);
+                    return false;
+                }
+
+                function detectNestedRightDrawers(mainCol, mainPane, discoveredDrawers) {
+                    if (!mainCol || !mainPane) return;
+                    var minPanelH = Math.max(200, Math.round(window.innerHeight * 0.4));
+                    var curr = mainPane;
+                    while (curr && curr !== mainCol) {
+                        var parent = curr.parentElement;
+                        if (!parent) break;
+                        for (var i = 0; i < parent.children.length; i++) {
+                            var sib = parent.children[i];
+                            if (sib === curr || sib.contains(mainPane)) continue;
+                            if (isFullHeightPanel(sib, minPanelH) && isActiveDrawerCandidate(sib, null)) {
+                                discoveredDrawers.push(sib);
+                            }
+                        }
+                        curr = parent;
                     }
                 }
 
@@ -1932,9 +2240,9 @@ class BlobDownloaderBridge(
                             });
                             document.body.appendChild(btn);
                         }
-                        var iconSample = header.querySelector('button, [role="button"], svg, [data-icon]');
+                        var iconSample = header.querySelector('button svg, [role="button"] svg, [data-icon], button');
                         var iconColor = iconSample ? window.getComputedStyle(iconSample).color : '';
-                        if (!iconColor || iconColor === 'rgba(0, 0, 0, 0)' || iconColor === 'transparent') {
+                        if (!iconColor || iconColor === 'rgba(0, 0, 0, 0)' || iconColor === 'transparent' || iconColor === 'rgb(255, 255, 255)') {
                             var headerBg = window.getComputedStyle(header).backgroundColor || '';
                             var rgbMatch = headerBg.match(/\d+/g);
                             var isDarkHeader = rgbMatch && rgbMatch.length >= 3 &&
@@ -1949,25 +2257,33 @@ class BlobDownloaderBridge(
 
                 function clampFloatingMenus() {
                     try {
-                        var menus = document.querySelectorAll('[data-animate-dropdown="true"], [role="menu"]');
+                        var menus = document.querySelectorAll('[data-animate-dropdown="true"], [role="menu"], [role="listbox"]');
                         var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+                        var vh = window.innerHeight || document.documentElement.clientHeight || 0;
                         if (!vw) return;
                         for (var i = 0; i < menus.length; i++) {
                             var menu = menus[i];
                             if (isElementHiddenByWhatsApp(menu)) continue;
                             var rect = menu.getBoundingClientRect();
                             if (rect.width < 20 || rect.height < 20) continue;
+                            // Adjust via marginLeft/marginTop so Popper/Floating-UI translate3d coordinates remain valid
+                            var st = window.getComputedStyle(menu);
+                            var currMl = parseFloat(st.marginLeft) || 0;
                             if (rect.right > vw - 6) {
-                                var shift = rect.right - (vw - 6);
-                                var currLeft = parseFloat(window.getComputedStyle(menu).left);
-                                if (!isNaN(currLeft)) {
-                                    menu.style.left = Math.max(6, Math.round(currLeft - shift)) + 'px';
-                                    menu.style.right = 'auto';
-                                } else {
-                                    menu.style.right = '6px';
-                                }
+                                var shiftRight = Math.ceil(rect.right - (vw - 6));
+                                menu.style.marginLeft = Math.round(currMl - shiftRight) + 'px';
                             } else if (rect.left < 6) {
-                                menu.style.left = '6px';
+                                var shiftLeft = Math.ceil(6 - rect.left);
+                                menu.style.marginLeft = Math.round(currMl + shiftLeft) + 'px';
+                            }
+                            rect = menu.getBoundingClientRect();
+                            var currMt = parseFloat(st.marginTop) || 0;
+                            if (rect.bottom > vh - 6) {
+                                var shiftBottom = Math.ceil(rect.bottom - (vh - 6));
+                                menu.style.marginTop = Math.round(currMt - shiftBottom) + 'px';
+                            } else if (rect.top < 6) {
+                                var shiftTop = Math.ceil(6 - rect.top);
+                                menu.style.marginTop = Math.round(currMt + shiftTop) + 'px';
                             }
                         }
                     } catch (e) {}
@@ -2053,6 +2369,10 @@ class BlobDownloaderBridge(
                             }
                         }
 
+                        var hasNonPaneSideSub = false;
+                        var hasOpenDrawer = false;
+                        var nestedRightDrawers = [];
+
                         if (shell) {
                             if (!bestNav && navEl) {
                                 bestNav = findDirectChildContaining(shell, navEl);
@@ -2063,8 +2383,9 @@ class BlobDownloaderBridge(
                             if (bestNav) {
                                 var nonNavKids = [];
                                 for (var nk = 0; nk < shell.children.length; nk++) {
-                                    if (shell.children[nk] !== bestNav && !isElementHiddenByWhatsApp(shell.children[nk])) {
-                                        nonNavKids.push(shell.children[nk]);
+                                    var candKid = shell.children[nk];
+                                    if (candKid !== bestNav && !isPortalOrEmptyMount(candKid) && !isElementHiddenByWhatsApp(candKid)) {
+                                        nonNavKids.push(candKid);
                                     }
                                 }
                                 if (nonNavKids.length === 1 && nonNavKids[0].children && nonNavKids[0].children.length >= 2) {
@@ -2090,7 +2411,7 @@ class BlobDownloaderBridge(
                             for (var s = 0; s < paneKids.length; s++) {
                                 var sc = paneKids[s];
                                 if (sc === bestNav || sc === mainCol) continue;
-                                if (isElementHiddenByWhatsApp(sc)) continue;
+                                if (isPortalOrEmptyMount(sc) || isElementHiddenByWhatsApp(sc)) continue;
                                 if (!isIdleDesktopSplash(sc)) {
                                     activeDrawers.push(sc);
                                 } else if (!fallbackSide) {
@@ -2099,24 +2420,20 @@ class BlobDownloaderBridge(
                             }
 
                             if (activeDrawers.length > 0) {
-                                if (activeTab === 'chats' && sideCol && !isElementHiddenByWhatsApp(sideCol)) {
-                                    // Keep #pane-side column as sideCol when Chats tab is active
-                                } else {
-                                    var nonPaneSideDrawer = null;
-                                    for (var ad = activeDrawers.length - 1; ad >= 0; ad--) {
-                                        var dEl = activeDrawers[ad];
-                                        if (!paneSide || !dEl.contains(paneSide)) {
-                                            if (!isConversationDetailPanel(dEl, paneSide) || activeDrawers.length === 1) {
-                                                nonPaneSideDrawer = dEl;
-                                                break;
-                                            }
+                                var nonPaneSideDrawer = null;
+                                for (var ad = activeDrawers.length - 1; ad >= 0; ad--) {
+                                    var dEl = activeDrawers[ad];
+                                    if (!paneSide || !dEl.contains(paneSide)) {
+                                        if (!isConversationDetailPanel(dEl, paneSide)) {
+                                            nonPaneSideDrawer = dEl;
+                                            break;
                                         }
                                     }
-                                    if (nonPaneSideDrawer) {
-                                        sideCol = nonPaneSideDrawer;
-                                    } else {
-                                        sideCol = (sideCol && !isElementHiddenByWhatsApp(sideCol)) ? sideCol : activeDrawers[0];
-                                    }
+                                }
+                                if (activeTab !== 'chats' && nonPaneSideDrawer) {
+                                    sideCol = nonPaneSideDrawer;
+                                } else if (!sideCol) {
+                                    sideCol = nonPaneSideDrawer || activeDrawers[0];
                                 }
                             } else if (!sideCol) {
                                 sideCol = fallbackSide;
@@ -2128,15 +2445,21 @@ class BlobDownloaderBridge(
                             }
 
                             if (sideCol) {
-                                resolveNestedSplitInsideSide(sideCol, activeTab, paneSide);
+                                hasNonPaneSideSub = resolveNestedSplitInsideSide(sideCol, activeTab, paneSide);
+                            }
+                            if (mainCol && mainPane) {
+                                detectNestedRightDrawers(mainCol, mainPane, nestedRightDrawers);
                             }
                         }
 
                         var detailPresent = !!mainCol;
-                        if (detailPresent && !window.__yvLastMainPresent) {
+                        var mainHeaderTitleEl = mainPane && mainPane.querySelector ? mainPane.querySelector('header [data-testid="conversation-info-header-chat-title"], header span[title]') : null;
+                        var mainSig = mainHeaderTitleEl ? (mainHeaderTitleEl.getAttribute('title') || mainHeaderTitleEl.textContent || '').trim() : '';
+                        if (detailPresent && (!window.__yvLastMainPresent || (mainSig && window.__yvLastMainSignature && mainSig !== window.__yvLastMainSignature))) {
                             window.__yvForceChatList = false;
                         }
                         window.__yvLastMainPresent = detailPresent;
+                        if (mainSig) window.__yvLastMainSignature = mainSig;
 
                         if (shell && (sideCol || mainCol || bestNav)) {
                             if (shell.getAttribute('data-yv-shell') !== '1') {
@@ -2162,45 +2485,45 @@ class BlobDownloaderBridge(
                             if (sideCol) setRoleAttr(sideCol, 'side');
                             if (mainCol) setRoleAttr(mainCol, 'main');
 
-                            var hasOpenDrawer = false;
-                            if (contentHost) {
-                                for (var ck = 0; ck < contentHost.children.length; ck++) {
-                                    var cChild = contentHost.children[ck];
-                                    if (cChild === sideCol || cChild === mainCol) continue;
-                                    if (isActiveDrawerCandidate(cChild, paneSide)) {
-                                        setRoleAttr(cChild, 'drawer');
-                                        hasOpenDrawer = true;
-                                    } else {
-                                        setRoleAttr(cChild, 'splash');
+                            var hostKids = contentHost ? contentHost.children : shell.children;
+                            for (var ck = 0; ck < hostKids.length; ck++) {
+                                var cChild = hostKids[ck];
+                                if (cChild === bestNav || cChild === sideCol || cChild === mainCol) continue;
+                                if (isPortalOrEmptyMount(cChild)) {
+                                    if (cChild.hasAttribute('data-yv-role')) {
+                                        cChild.removeAttribute('data-yv-role');
                                     }
+                                    continue;
                                 }
-                            } else {
-                                for (var m = 0; m < shell.children.length; m++) {
-                                    var child = shell.children[m];
-                                    if (child === bestNav || child === sideCol || child === mainCol) continue;
-                                    if (isActiveDrawerCandidate(child, paneSide)) {
-                                        setRoleAttr(child, 'drawer');
-                                        hasOpenDrawer = true;
-                                    } else {
-                                        setRoleAttr(child, 'splash');
-                                    }
+                                if (isActiveDrawerCandidate(cChild, paneSide)) {
+                                    setRoleAttr(cChild, 'drawer');
+                                    ensureOpaqueDrawerSurface(cChild);
+                                    hasOpenDrawer = true;
+                                } else if (isIdleDesktopSplash(cChild)) {
+                                    setRoleAttr(cChild, 'splash');
                                 }
+                            }
+
+                            for (var nd = 0; nd < nestedRightDrawers.length; nd++) {
+                                setRoleAttr(nestedRightDrawers[nd], 'drawer');
+                                ensureOpaqueDrawerSurface(nestedRightDrawers[nd]);
+                                hasOpenDrawer = true;
                             }
 
                             if (sideCol) {
                                 tagWindowsDownloadPromo(sideCol, paneSide);
                             }
 
-                            var desiredPane = (mainCol && !window.__yvForceChatList) ? 'chat' : 'chats';
+                            var desiredPane = (mainCol && !window.__yvForceChatList && !hasNonPaneSideSub) ? 'chat' : 'chats';
                             if (rootHtml.getAttribute('data-yv-pane') !== desiredPane) {
                                 rootHtml.setAttribute('data-yv-pane', desiredPane);
                             }
                         } else {
-                            var hasOpenDrawer = false;
+                            hasOpenDrawer = false;
                             rootHtml.removeAttribute('data-yv-pane');
                         }
 
-                        var hasOverlay = !!hasOpenDrawer || !!hasVisibleOverlayModal();
+                        var hasOverlay = !!hasOpenDrawer || !!hasNonPaneSideSub || !!hasVisibleOverlayModal();
                         var showNativeBack = isNarrow && !!mainCol && !window.__yvForceChatList && !hasOverlay;
                         if (isNarrow && mainPane && !window.__yvForceChatList) {
                             fitMainMessageRows(mainPane);
@@ -2215,6 +2538,10 @@ class BlobDownloaderBridge(
                                 !hasOverlay && (!detailPresent || !!window.__yvForceChatList)
                             );
                         }
+                        if (isLoggedInWorkspacePresent() && !window.__yvLoginCapturedOnce) {
+                            window.__yvLoginCapturedOnce = true;
+                            captureSessionSnapshot(true);
+                        }
                     } catch (e) {}
                 }
 
@@ -2223,13 +2550,13 @@ class BlobDownloaderBridge(
                     window.__yvLayoutTimer = setTimeout(function() {
                         window.__yvLayoutTimer = null;
                         updateResponsiveLayout();
-                    }, 100);
+                    }, 90);
                 }
 
                 document.addEventListener('click', function(ev) {
                     if (!ev.target || !ev.target.closest) return;
                     var navTarget = ev.target.closest('[data-yv-role="nav"], header');
-                    if (navTarget && !ev.target.closest('#main') && !ev.target.closest('#pane-side')) {
+                    if (navTarget && !ev.target.closest('#main') && !ev.target.closest('#pane-side') && !ev.target.closest('[data-yv-role="drawer"]')) {
                         var btn = ev.target.closest('button, [role="button"], [role="tab"]');
                         if (btn) {
                             var tab = classifyTabLabel(getNavButtonLabel(btn));
@@ -2244,13 +2571,22 @@ class BlobDownloaderBridge(
                         return;
                     }
                     if (ev.target.closest('#pane-side') || ev.target.closest('[data-yv-role="side"]') || ev.target.closest('[data-yv-role="drawer"]')) {
-                        var isListControl = ev.target.closest('header, input, [role="tab"], [aria-label*="Back" i], [aria-label*="Close" i], [aria-label*="Search" i]');
-                        var rowHit = ev.target.closest('[role="row"], [role="listitem"], [role="option"], [data-testid*="cell-frame" i], [data-id], [tabindex="0"]');
-                        if ((!isListControl && rowHit) || !document.querySelector('#main')) {
+                        var isSearchOrHeaderControl = ev.target.closest(
+                            'header, input, textarea, [contenteditable="true"], [role="textbox"], [role="search"], [role="searchbox"], ' +
+                            '[role="tab"], [aria-label*="Back" i], [aria-label*="Close" i], [aria-label*="Search" i], ' +
+                            '[data-testid*="search" i], [data-icon*="search" i], [data-icon="x"], [data-icon="x-alt"]'
+                        );
+                        var rowHit = ev.target.closest('[role="row"], [role="listitem"], [role="option"], [data-testid*="cell-frame" i], [data-id]');
+                        if ((!isSearchOrHeaderControl && rowHit) || (!isSearchOrHeaderControl && !document.querySelector('#main'))) {
                             window.__yvForceChatList = false;
                         }
                         setTimeout(updateResponsiveLayout, 70);
                         setTimeout(updateResponsiveLayout, 260);
+                        return;
+                    }
+                    if (ev.target.closest('#main')) {
+                        setTimeout(updateResponsiveLayout, 70);
+                        setTimeout(updateResponsiveLayout, 240);
                     }
                 }, true);
 
@@ -2265,6 +2601,12 @@ class BlobDownloaderBridge(
                 }
 
                 window.__yvShowChatList = function() {
+                    var openPopup = document.querySelector('[data-animate-dropdown="true"], [role="menu"], [role="listbox"]');
+                    if (openPopup && !isElementHiddenByWhatsApp(openPopup)) {
+                        dispatchEscapeTo(openPopup);
+                        setTimeout(updateResponsiveLayout, 60);
+                        return;
+                    }
                     var openModal = hasVisibleOverlayModal();
                     if (openModal) {
                         var modalClose = openModal.querySelector('[data-icon="x"], [data-icon="close"], [data-icon*="back" i], [aria-label*="Close" i], [aria-label*="Back" i]');
@@ -2288,6 +2630,18 @@ class BlobDownloaderBridge(
                         setTimeout(updateResponsiveLayout, 80);
                         setTimeout(updateResponsiveLayout, 260);
                         return;
+                    }
+                    var subActive = document.querySelector('[data-yv-role="subactive"]');
+                    var paneSideEl = document.querySelector('#pane-side');
+                    if (subActive && (!paneSideEl || (subActive !== paneSideEl && !subActive.contains(paneSideEl)))) {
+                        var subClose = subActive.querySelector('[data-icon*="back" i], [data-icon="x"], [data-icon="close"], [aria-label*="Back" i], [aria-label*="Close" i]');
+                        if (subClose) {
+                            safeClickElement(subClose.closest('button, [role="button"]') || subClose);
+                            window.__yvActiveTabHint = 'chats';
+                            setTimeout(updateResponsiveLayout, 80);
+                            setTimeout(updateResponsiveLayout, 260);
+                            return;
+                        }
                     }
                     window.__yvForceChatList = true;
                     updateResponsiveLayout();

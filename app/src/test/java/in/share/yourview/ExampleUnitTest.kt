@@ -89,21 +89,30 @@ class ExampleUnitTest {
     }
 
     @Test
-    fun `blobDownloaderBridge script includes observer reattach, login visibility keepalive, and safe escaping`() {
+    fun `blobDownloaderBridge script includes observer reattach, login visibility keepalive, drawer and search fixes`() {
         val js = `in`.share.yourview.webview.BlobDownloaderBridge.BRIDGE_JS_SCRIPT
         assertTrue(js.contains("__yvEnsureBridgeObservers"))
         assertTrue(js.contains("isLoggedInWorkspacePresent"))
         assertTrue(js.contains("data-yv-role"))
         assertTrue(js.contains("data-yv-nav-row"))
         assertTrue(js.contains("isActiveDrawerCandidate"))
+        assertTrue(js.contains("isPortalOrEmptyMount"))
+        assertTrue(js.contains("detectNestedRightDrawers"))
+        assertTrue(js.contains("ensureOpaqueDrawerSurface"))
+        assertTrue(js.contains("__yvLastMainSignature"))
         assertTrue(js.contains("hasVisibleOverlayModal"))
         assertTrue(js.contains("white-space: pre-wrap"))
         assertTrue(js.contains("syncNativeBackButton"))
         assertTrue(js.contains("fitMainMessageRows"))
         assertTrue(js.contains("clampFloatingMenus"))
+        assertTrue(js.contains("marginLeft"))
         assertTrue(js.contains("openExternalUrl"))
         assertTrue(js.contains("ResizeObserver"))
         assertTrue(js.contains("window.__yvShowChatList"))
+        assertTrue(js.contains("onSessionStorageSnapshot"))
+        assertTrue(js.contains("onSessionStorageCleared"))
+        assertTrue(js.contains("hasAuthLocalStorageKeys"))
+        assertTrue(js.contains("window.__yvCaptureSessionSnapshot"))
 
         val escapedCall = `in`.share.yourview.webview.BlobDownloaderBridge.buildBridgeCallForUrl(
             "blob:https://web.whatsapp.com/123",
@@ -111,5 +120,92 @@ class ExampleUnitTest {
             "application/pdf"
         )
         assertTrue(escapedCall.contains("report \\'final\\'.pdf"))
+
+        val docStartScript = `in`.share.yourview.webview.BlobDownloaderBridge.buildDocumentStartLocalStorageScript(
+            mapOf("WASecretBundle" to "{\"key\":\"abc\"}", "WALangPref" to "\"en\"")
+        )
+        assertTrue(docStartScript.contains("WASecretBundle"))
+        assertTrue(docStartScript.contains("window.localStorage.setItem"))
+    }
+
+    @Test
+    fun `resolveAcceptedMimeTypes normalizes comma-separated WhatsApp MIME types and extensions`() {
+        val mimes = `in`.share.yourview.ui.resolveAcceptedMimeTypes(
+            arrayOf("image/*, video/mp4", ".pdf", ".docx", "webp")
+        )
+        assertTrue(mimes.contains("image/*"))
+        assertTrue(mimes.contains("video/mp4"))
+        assertTrue(mimes.contains("application/pdf"))
+        assertTrue(mimes.contains("application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+        assertTrue(mimes.contains("image/webp"))
+    }
+
+    @Test
+    fun `sessionCacheStore persists cookies and localStorage across restarts and prevents unauthenticated overwrite`() {
+        val tempDir = java.nio.file.Files.createTempDirectory("wa_session_test").toFile()
+        try {
+            val testCipher = object : `in`.share.yourview.data.SessionPayloadCipher {
+                override fun encrypt(plaintext: String): String =
+                    java.util.Base64.getEncoder().encodeToString(plaintext.toByteArray(Charsets.UTF_8))
+
+                override fun decrypt(encoded: String): String? =
+                    runCatching {
+                        String(java.util.Base64.getDecoder().decode(encoded), Charsets.UTF_8)
+                    }.getOrNull()
+            }
+
+            val store1 = `in`.share.yourview.data.WhatsAppSessionCacheStore(tempDir, testCipher)
+            store1.setLastSelectedAccount(2)
+            store1.saveFromCapture(
+                slot = 2,
+                cookiesByUrl = mapOf("https://web.whatsapp.com" to "wa_ul=abc123; __Host-wa=xyz"),
+                localStorageJson = """{"WASecretBundle":"{\"k\":\"v\"}","WABrowserId":"\"id1\""}""",
+                isLoggedIn = true,
+                nowEpochMs = 1000L
+            )
+
+            // Transient unauthenticated capture must NOT erase authenticated localStorage
+            store1.saveFromCapture(
+                slot = 2,
+                cookiesByUrl = emptyMap(),
+                localStorageJson = """{"WABrowserId":"\"fresh-empty\""}""",
+                isLoggedIn = false,
+                nowEpochMs = 2000L
+            )
+
+            // Simulate app restart with a brand new WhatsAppSessionCacheStore instance
+            val store2 = `in`.share.yourview.data.WhatsAppSessionCacheStore(tempDir, testCipher)
+            assertEquals(2, store2.getLastSelectedAccount())
+            assertTrue(store2.hasSavedSession(2))
+            val restored = store2.loadSnapshot(2)!!
+            assertEquals("wa_ul=abc123; __Host-wa=xyz", restored.cookiesByUrl["https://web.whatsapp.com"])
+            assertEquals("{\"k\":\"v\"}", restored.localStorage["WASecretBundle"])
+
+            // Explicit logout clears session completely
+            store2.clearSession(2)
+            assertFalse(store2.hasSavedSession(2))
+            assertNull(store2.loadSnapshot(2))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `buildSetCookieStrings formats host-only and domain cookies individually`() {
+        val hostLines = `in`.share.yourview.data.WhatsAppSessionCacheStore.buildSetCookieStrings(
+            "https://web.whatsapp.com",
+            "wa_ul=token1; __Host-csrf=sec2"
+        )
+        assertEquals(2, hostLines.size)
+        assertTrue(hostLines[0].startsWith("wa_ul=token1; Path=/; Secure"))
+        assertTrue(hostLines[1].startsWith("__Host-csrf=sec2; Path=/; Secure"))
+        assertFalse(hostLines[1].contains("Domain="))
+
+        val domainLines = `in`.share.yourview.data.WhatsAppSessionCacheStore.buildSetCookieStrings(
+            "https://.whatsapp.com",
+            "wa_web_lang_pref=en; __Host-x=1"
+        )
+        assertTrue(domainLines[0].contains("Domain=.whatsapp.com"))
+        assertFalse(domainLines[1].contains("Domain="))
     }
 }

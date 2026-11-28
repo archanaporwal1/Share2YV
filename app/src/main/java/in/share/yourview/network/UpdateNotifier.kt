@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -28,6 +27,7 @@ object UpdateNotifier {
     const val EXTRA_UPDATE_APK_URL = "extra_update_apk_url"
     const val EXTRA_UPDATE_NOTES = "extra_update_notes"
     const val EXTRA_UPDATE_MANDATORY = "extra_update_mandatory"
+    const val EXTRA_AUTO_START_UPDATE = "extra_auto_start_update"
 
     private const val PREFS_NAME = "share2yv_update_prefs"
     private const val KEY_NOTIFIED_VERSION_CODE = "last_notified_version_code"
@@ -87,13 +87,19 @@ object UpdateNotifier {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val downloadIntent = Intent(Intent.ACTION_VIEW, Uri.parse(update.apkUrl)).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK
+        val autoStartIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_UPDATE_VERSION_CODE, update.versionCode)
+            putExtra(EXTRA_UPDATE_VERSION_NAME, update.versionName)
+            putExtra(EXTRA_UPDATE_APK_URL, update.apkUrl)
+            putExtra(EXTRA_UPDATE_NOTES, update.releaseNotes)
+            putExtra(EXTRA_UPDATE_MANDATORY, update.mandatory)
+            putExtra(EXTRA_AUTO_START_UPDATE, true)
         }
         val downloadPendingIntent = PendingIntent.getActivity(
             context,
             NOTIFICATION_ID + 1,
-            downloadIntent,
+            autoStartIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 

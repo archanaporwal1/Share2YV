@@ -1,19 +1,31 @@
 package `in`.share.yourview.ui
 
+import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.PermissionRequest
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.ServiceWorkerController
 import android.webkit.URLUtil
+import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -118,6 +130,9 @@ class WhatsAppWebSessionPool(context: Context) {
     val showingChatListStates = mutableStateMapOf<Int, Boolean>()
     val initializedAccounts = mutableStateMapOf(1 to true)
 
+    var selectedAccount by mutableIntStateOf(1)
+    var autoFitScreen by mutableStateOf(true)
+
     private val poolScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     private val httpClient = OkHttpClient.Builder()
@@ -129,6 +144,10 @@ class WhatsAppWebSessionPool(context: Context) {
     var currentOnBlobCaptured: (WhatsAppBlobCapture) -> Unit = {}
     var currentOnChatItemsScanned: (Int, List<ChatSelectableItem>, Boolean) -> Unit = { _, _, _ -> }
     var currentOnError: (String) -> Unit = {}
+    var currentFileChooserLauncher: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Unit)? = null
+    var currentCameraPermissionRequester: ((PermissionRequest) -> Unit)? = null
+    var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
+    var pendingWebPermissionRequest: PermissionRequest? = null
 
     init {
         runCatching {
@@ -137,6 +156,24 @@ class WhatsAppWebSessionPool(context: Context) {
             swSettings.allowFileAccess = true
             swSettings.blockNetworkLoads = false
             swSettings.cacheMode = WebSettings.LOAD_DEFAULT
+        }
+    }
+
+    fun resumeActive() {
+        webViews[selectedAccount]?.let { wv ->
+            wv.onResume()
+            wv.resumeTimers()
+        }
+    }
+
+    fun flushAllCookies() {
+        runCatching { CookieManager.getInstance().flush() }
+        if (multiProfileSupported) {
+            listOf(1, 2, 3).forEach { slot ->
+                runCatching {
+                    ProfileStore.getInstance().getProfile("wa_account_$slot")?.cookieManager?.flush()
+                }
+            }
         }
     }
 
@@ -215,6 +252,7 @@ class WhatsAppWebSessionPool(context: Context) {
                         context = appContext,
                         httpClient = httpClient,
                         accountSlot = slot,
+                        multiProfileSupported = multiProfileSupported,
                         url = url,
                         userAgent = userAgent,
                         contentDisposition = contentDisposition,
@@ -224,6 +262,30 @@ class WhatsAppWebSessionPool(context: Context) {
                     )
                 }
             },
+            onFileChooser = { callback, params ->
+                val launcher = currentFileChooserLauncher
+                if (launcher != null) {
+                    launcher(callback, params)
+                } else {
+                    callback.onReceiveValue(null)
+                }
+            },
+            onWebPermissionRequest = { request ->
+                val requester = currentCameraPermissionRequester
+                if (requester != null) {
+                    requester(request)
+                } else {
+                    runCatching { request.deny() }
+                }
+            },
+            onRendererGone = { deadView ->
+                if (webViews[slot] === deadView) {
+                    (deadView.parent as? ViewGroup)?.removeView(deadView)
+                    runCatching { deadView.destroy() }
+                    webViews.remove(slot)
+                }
+                currentOnError("WhatsApp Web restarted after low memory. Tap Refresh if needed.")
+            },
             onError = { err -> currentOnError(err) }
         ).also { created ->
             webViews[slot] = created
@@ -231,8 +293,12 @@ class WhatsAppWebSessionPool(context: Context) {
     }
 
     fun destroyAll() {
+        pendingFilePathCallback?.onReceiveValue(null)
+        pendingFilePathCallback = null
+        runCatching { pendingWebPermissionRequest?.deny() }
+        pendingWebPermissionRequest = null
         poolScope.cancel()
-        runCatching { CookieManager.getInstance().flush() }
+        flushAllCookies()
         webViews.values.forEach { wv ->
             (wv.parent as? ViewGroup)?.removeView(wv)
             wv.stopLoading()
@@ -247,6 +313,7 @@ fun WhatsAppWebWorkspaceScreen(
     sessionPool: WhatsAppWebSessionPool,
     activePin: String,
     stagedCaptureCount: Int,
+    isVisibleTab: Boolean = true,
     onOpenCaptureBatchSheet: () -> Unit,
     onChatItemsScanned: (Int, List<ChatSelectableItem>, Boolean) -> Unit,
     onBlobCaptured: (WhatsAppBlobCapture) -> Unit,
@@ -254,20 +321,111 @@ fun WhatsAppWebWorkspaceScreen(
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
+    val context = LocalContext.current
 
-    var selectedAccount by rememberSaveable { mutableIntStateOf(1) }
-    var autoFitScreen by rememberSaveable { mutableStateOf(true) }
+    val selectedAccount = sessionPool.selectedAccount
+    val autoFitScreen = sessionPool.autoFitScreen
+
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val callback = sessionPool.pendingFilePathCallback
+        sessionPool.pendingFilePathCallback = null
+        if (callback == null) return@rememberLauncherForActivityResult
+
+        val uris = if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            val list = mutableListOf<Uri>()
+            val clipData = data?.clipData
+            if (clipData != null) {
+                for (i in 0 until clipData.itemCount) {
+                    clipData.getItemAt(i)?.uri?.let(list::add)
+                }
+            }
+            data?.data?.let { single ->
+                if (single !in list) list.add(single)
+            }
+            if (list.isNotEmpty()) {
+                list.toTypedArray()
+            } else {
+                WebChromeClient.FileChooserParams.parseResult(result.resultCode, data)
+            }
+        } else {
+            null
+        }
+        callback.onReceiveValue(uris)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val req = sessionPool.pendingWebPermissionRequest
+        sessionPool.pendingWebPermissionRequest = null
+        if (req == null) return@rememberLauncherForActivityResult
+        if (granted) {
+            val videoOnly = req.resources.filter { it == PermissionRequest.RESOURCE_VIDEO_CAPTURE }.toTypedArray()
+            if (videoOnly.isNotEmpty()) {
+                runCatching { req.grant(videoOnly) }.onFailure { runCatching { req.deny() } }
+            } else {
+                runCatching { req.deny() }
+            }
+        } else {
+            runCatching { req.deny() }
+        }
+    }
 
     sessionPool.currentAutoFit = autoFitScreen
     sessionPool.currentOnChatItemsScanned = onChatItemsScanned
     sessionPool.currentOnBlobCaptured = onBlobCaptured
     sessionPool.currentOnError = onError
+    sessionPool.currentFileChooserLauncher = { callback, params ->
+        sessionPool.pendingFilePathCallback?.onReceiveValue(null)
+        sessionPool.pendingFilePathCallback = callback
+        val allowMultiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+        val acceptTypes = params?.acceptTypes
+            ?.filter { !it.isNullOrBlank() }
+            ?.toTypedArray()
+            ?: emptyArray()
+        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = if (acceptTypes.size == 1) acceptTypes.first() else "*/*"
+            if (acceptTypes.size > 1) {
+                putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes)
+            }
+            if (allowMultiple) {
+                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+        }
+        runCatching {
+            fileChooserLauncher.launch(Intent.createChooser(intent, "Attach to WhatsApp"))
+        }.onFailure {
+            sessionPool.pendingFilePathCallback?.onReceiveValue(null)
+            sessionPool.pendingFilePathCallback = null
+            onError("Unable to open file picker.")
+        }
+    }
+    sessionPool.currentCameraPermissionRequester = { request ->
+        val wantsVideo = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+        if (wantsVideo) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                runCatching { request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) }
+            } else {
+                sessionPool.pendingWebPermissionRequest?.let { old -> runCatching { old.deny() } }
+                sessionPool.pendingWebPermissionRequest = request
+                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+            }
+        } else {
+            runCatching { request.deny() }
+        }
+    }
 
     val activeHasOpenChat = sessionPool.hasOpenChatStates[selectedAccount] == true
     val activeShowingList = sessionPool.showingChatListStates[selectedAccount] == true
     val activeCanGoBack = sessionPool.canGoBackStates[selectedAccount] == true
 
-    BackHandler(enabled = (autoFitScreen && activeHasOpenChat && !activeShowingList) || activeCanGoBack) {
+    BackHandler(enabled = isVisibleTab && ((autoFitScreen && activeHasOpenChat && !activeShowingList) || activeCanGoBack)) {
         if (autoFitScreen && activeHasOpenChat && !activeShowingList) {
             sessionPool.webViews[selectedAccount]?.evaluateJavascript(
                 BlobDownloaderBridge.buildShowChatListScript(),
@@ -282,8 +440,12 @@ fun WhatsAppWebWorkspaceScreen(
         sessionPool.webViews[selectedAccount]?.let { wv ->
             wv.onResume()
             wv.resumeTimers()
-            wv.settings.useWideViewPort = !autoFitScreen
-            wv.settings.loadWithOverviewMode = !autoFitScreen
+            if (wv.settings.useWideViewPort != !autoFitScreen) {
+                wv.settings.useWideViewPort = !autoFitScreen
+            }
+            if (wv.settings.loadWithOverviewMode != !autoFitScreen) {
+                wv.settings.loadWithOverviewMode = !autoFitScreen
+            }
             wv.evaluateJavascript(BlobDownloaderBridge.buildResponsiveModeScript(autoFitScreen), null)
         }
     }
@@ -293,8 +455,9 @@ fun WhatsAppWebWorkspaceScreen(
             .fillMaxSize()
             .background(YvBackground)
     ) {
-        // Editorial Workspace Header
-        Surface(
+        if (isVisibleTab) {
+            // Editorial Workspace Header
+            Surface(
             color = YvSurface,
             border = BorderStroke(1.dp, YvBorder)
         ) {
@@ -317,8 +480,8 @@ fun WhatsAppWebWorkspaceScreen(
                         if (autoFitScreen && activeHasOpenChat && !activeShowingList) {
                             Surface(
                                 modifier = Modifier
-                                    .height(40.dp)
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .height(48.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .clickable {
                                         sessionPool.webViews[selectedAccount]?.evaluateJavascript(
                                             BlobDownloaderBridge.buildShowChatListScript(),
@@ -326,12 +489,12 @@ fun WhatsAppWebWorkspaceScreen(
                                         )
                                     }
                                     .testTag("wa_chats_back_chip"),
-                                shape = RoundedCornerShape(6.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 color = YvSoftAccent,
                                 border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.35f))
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
@@ -400,8 +563,8 @@ fun WhatsAppWebWorkspaceScreen(
                     ) {
                         Surface(
                             modifier = Modifier
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     sessionPool.webViews[selectedAccount]?.evaluateJavascript(
                                         BlobDownloaderBridge.buildScanChatMediaScript(),
@@ -409,7 +572,7 @@ fun WhatsAppWebWorkspaceScreen(
                                     )
                                 }
                                 .testTag("wa_grab_chat_files_button"),
-                            shape = RoundedCornerShape(6.dp),
+                            shape = RoundedCornerShape(8.dp),
                             color = YvSoftAccent,
                             border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.35f))
                         ) {
@@ -434,9 +597,9 @@ fun WhatsAppWebWorkspaceScreen(
                         }
 
                         IconButton(
-                            onClick = { autoFitScreen = !autoFitScreen },
+                            onClick = { sessionPool.autoFitScreen = !autoFitScreen },
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(48.dp)
                                 .testTag("wa_screen_fit_toggle")
                         ) {
                             Icon(
@@ -453,7 +616,7 @@ fun WhatsAppWebWorkspaceScreen(
                         IconButton(
                             onClick = { sessionPool.webViews[selectedAccount]?.reload() },
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(48.dp)
                                 .testTag("wa_reload_button")
                         ) {
                             Icon(
@@ -478,11 +641,11 @@ fun WhatsAppWebWorkspaceScreen(
                         Surface(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(42.dp)
-                                .clip(RoundedCornerShape(6.dp))
+                                .height(48.dp)
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable {
                                     sessionPool.initializedAccounts[slot] = true
-                                    selectedAccount = slot
+                                    sessionPool.selectedAccount = slot
                                 }
                                 .testTag("wa_account_chip_$slot"),
                             shape = RoundedCornerShape(6.dp),
@@ -556,14 +719,15 @@ fun WhatsAppWebWorkspaceScreen(
                     }
                 }
             }
-        }
+            }
 
-        if (sessionPool.loadingStates[selectedAccount] == true) {
-            LinearProgressIndicator(
-                modifier = Modifier.fillMaxWidth(),
-                color = YvPrimary,
-                trackColor = YvSoftAccent
-            )
+            if (sessionPool.loadingStates[selectedAccount] == true) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth(),
+                    color = YvPrimary,
+                    trackColor = YvSoftAccent
+                )
+            }
         }
 
         // Container keeping initialized isolated WebViews mounted and syncing
@@ -571,7 +735,7 @@ fun WhatsAppWebWorkspaceScreen(
             listOf(1, 2, 3).forEach { slot ->
                 if (sessionPool.initializedAccounts[slot] == true) {
                     key(slot) {
-                        val isVisible = selectedAccount == slot
+                        val isSelectedSlot = selectedAccount == slot
                         AndroidView(
                             modifier = Modifier.fillMaxSize(),
                             factory = {
@@ -582,14 +746,24 @@ fun WhatsAppWebWorkspaceScreen(
                                 )
                             },
                             update = { wv ->
-                                wv.visibility = if (isVisible) View.VISIBLE else View.GONE
+                                val showThisView = isVisibleTab && isSelectedSlot
+                                wv.keepScreenOn = showThisView
+                                val targetVisibility = if (showThisView) View.VISIBLE else View.INVISIBLE
+                                if (wv.visibility != targetVisibility) {
+                                    wv.visibility = targetVisibility
+                                }
+                                wv.importantForAccessibility = if (showThisView) {
+                                    View.IMPORTANT_FOR_ACCESSIBILITY_YES
+                                } else {
+                                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                                }
                             }
                         )
                     }
                 }
             }
 
-            if (stagedCaptureCount > 0) {
+            if (isVisibleTab && stagedCaptureCount > 0) {
                 Surface(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -645,8 +819,15 @@ fun WhatsAppWebWorkspaceScreen(
 
 private fun buildMatchedDesktopChromeUserAgent(context: Context): String {
     val pkg = WebViewCompat.getCurrentWebViewPackage(context)
-    val major = pkg?.versionName?.substringBefore('.')?.toIntOrNull() ?: 131
+    val major = pkg?.versionName?.substringBefore('.')?.toIntOrNull() ?: 133
     return "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$major.0.0.0 Safari/537.36"
+}
+
+private fun isAllowedWhatsAppHost(host: String): Boolean {
+    val clean = host.lowercase()
+    return clean == "whatsapp.com" || clean.endsWith(".whatsapp.com") ||
+        clean == "whatsapp.net" || clean.endsWith(".whatsapp.net") ||
+        clean == "fbcdn.net" || clean.endsWith(".fbcdn.net")
 }
 
 @SuppressLint("SetJavaScriptEnabled")
@@ -661,6 +842,9 @@ private fun createIsolatedWhatsAppWebView(
     onChatItemsScanned: (List<ChatSelectableItem>, Boolean) -> Unit,
     onBlobCaptured: (WhatsAppBlobCapture) -> Unit,
     onHttpDownload: (String, String, String, String) -> Unit,
+    onFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Unit,
+    onWebPermissionRequest: (PermissionRequest) -> Unit,
+    onRendererGone: (WebView) -> Unit,
     onError: (String) -> Unit
 ): WebView {
     val webView = WebView(context).apply {
@@ -716,7 +900,23 @@ private fun createIsolatedWhatsAppWebView(
     )
     webView.addJavascriptInterface(bridge, BlobDownloaderBridge.JS_INTERFACE_NAME)
 
-    webView.webChromeClient = WebChromeClient()
+    webView.webChromeClient = object : WebChromeClient() {
+        override fun onShowFileChooser(
+            webView: WebView?,
+            filePathCallback: ValueCallback<Array<Uri>>?,
+            fileChooserParams: FileChooserParams?
+        ): Boolean {
+            if (filePathCallback == null) return false
+            onFileChooser(filePathCallback, fileChooserParams)
+            return true
+        }
+
+        override fun onPermissionRequest(request: PermissionRequest?) {
+            if (request != null) {
+                onWebPermissionRequest(request)
+            }
+        }
+    }
     webView.webViewClient = object : WebViewClient() {
         override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
             onLoadingChanged(true)
@@ -732,20 +932,60 @@ private fun createIsolatedWhatsAppWebView(
         override fun onPageFinished(view: WebView?, url: String?) {
             onLoadingChanged(false)
             onCanGoBackChanged(view?.canGoBack() == true)
-            cookieManager.flush()
+            runCatching { cookieManager.flush() }
             val isAutoFit = view?.settings?.useWideViewPort == false
             view?.evaluateJavascript(BlobDownloaderBridge.BRIDGE_JS_SCRIPT, null)
             view?.evaluateJavascript(BlobDownloaderBridge.buildResponsiveModeScript(isAutoFit), null)
         }
 
+        override fun onReceivedError(
+            view: WebView?,
+            request: WebResourceRequest?,
+            error: WebResourceError?
+        ) {
+            if (request?.isForMainFrame == true) {
+                onLoadingChanged(false)
+                val desc = error?.description?.toString().orEmpty()
+                if (desc.isNotBlank() && !desc.contains("ERR_ABORTED", ignoreCase = true)) {
+                    onError("Unable to reach WhatsApp Web ($desc). Check internet and tap Refresh.")
+                }
+            }
+        }
+
+        override fun onRenderProcessGone(
+            view: WebView?,
+            detail: RenderProcessGoneDetail?
+        ): Boolean {
+            if (view != null) {
+                onRendererGone(view)
+            }
+            return true
+        }
+
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-            val url = request?.url?.toString().orEmpty()
-            if (url.startsWith("blob:", ignoreCase = true)) {
+            val uri = request?.url ?: return false
+            val url = uri.toString()
+            if (url.startsWith("blob:", ignoreCase = true) || url.startsWith("data:", ignoreCase = true)) {
                 view?.evaluateJavascript(BlobDownloaderBridge.BRIDGE_JS_SCRIPT, null)
                 view?.evaluateJavascript(BlobDownloaderBridge.buildBridgeCallForUrl(url, null, null), null)
                 return true
             }
-            return false
+            val scheme = uri.scheme?.lowercase().orEmpty()
+            val host = uri.host.orEmpty()
+            if ((scheme == "https" || scheme == "http") && isAllowedWhatsAppHost(host)) {
+                return false
+            }
+            if (scheme == "about" || scheme == "javascript") {
+                return false
+            }
+            // Open external chat/help links in the system browser without leaving WhatsApp Web
+            runCatching {
+                val external = Intent(Intent.ACTION_VIEW, uri).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(external)
+            }
+            return true
         }
     }
 
@@ -772,6 +1012,7 @@ private suspend fun downloadDirectUrlToBridge(
     context: Context,
     httpClient: OkHttpClient,
     accountSlot: Int,
+    multiProfileSupported: Boolean,
     url: String,
     userAgent: String,
     contentDisposition: String,
@@ -782,7 +1023,13 @@ private suspend fun downloadDirectUrlToBridge(
     val fileName = URLUtil.guessFileName(url, contentDisposition, mimeType)
     val dir = File(context.cacheDir, "wa_blobs").apply { mkdirs() }
     val destFile = File(dir, "${UUID.randomUUID()}_$fileName")
-    val cookies = CookieManager.getInstance().getCookie(url).orEmpty()
+    val cookieMgr = if (multiProfileSupported && WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+        runCatching { ProfileStore.getInstance().getProfile("wa_account_$accountSlot")?.cookieManager }.getOrNull()
+            ?: CookieManager.getInstance()
+    } else {
+        CookieManager.getInstance()
+    }
+    val cookies = cookieMgr.getCookie(url).orEmpty()
 
     val request = Request.Builder()
         .url(url)

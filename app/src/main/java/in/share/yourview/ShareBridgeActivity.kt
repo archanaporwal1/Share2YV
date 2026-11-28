@@ -62,15 +62,15 @@ class ShareBridgeActivity : ComponentActivity() {
                 Intent.ACTION_SEND -> {
                     getParcelableUriExtra(incoming, Intent.EXTRA_STREAM)?.let { collectedUris.add(it) }
                     collectClipDataUris(incoming, collectedUris)
-                    if (collectedUris.isNotEmpty()) {
-                        for (uri in collectedUris) {
-                            ShareStagingHelper.stageUri(appContext, uri)?.let { stagedItems.add(it) }
-                        }
-                    } else {
-                        val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)
-                        if (!sharedText.isNullOrBlank()) {
-                            stagedItems.add(ShareStagingHelper.stageTextNote(appContext, sharedText))
-                        }
+                    for (uri in collectedUris) {
+                        ShareStagingHelper.stageUri(appContext, uri)?.let { stagedItems.add(it) }
+                    }
+                    val sharedText = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+                    if (!sharedText.isNullOrBlank() &&
+                        collectedUris.none { it.toString() == sharedText } &&
+                        stagedItems.none { it.displayName == sharedText }
+                    ) {
+                        stagedItems.add(ShareStagingHelper.stageTextNote(appContext, sharedText))
                     }
                 }
                 Intent.ACTION_SEND_MULTIPLE -> {
@@ -79,8 +79,11 @@ class ShareBridgeActivity : ComponentActivity() {
                     for (uri in collectedUris) {
                         ShareStagingHelper.stageUri(appContext, uri)?.let { stagedItems.add(it) }
                     }
-                    val extraText = incoming.getStringExtra(Intent.EXTRA_TEXT)
-                    if (stagedItems.isEmpty() && !extraText.isNullOrBlank()) {
+                    val extraText = incoming.getStringExtra(Intent.EXTRA_TEXT)?.trim()
+                    if (!extraText.isNullOrBlank() &&
+                        collectedUris.none { it.toString() == extraText } &&
+                        stagedItems.none { it.displayName == extraText }
+                    ) {
                         stagedItems.add(ShareStagingHelper.stageTextNote(appContext, extraText))
                     }
                 }

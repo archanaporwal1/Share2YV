@@ -2,33 +2,46 @@ package `in`.share.yourview.ui
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Audiotrack
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -41,7 +54,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -52,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -60,20 +73,175 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import `in`.share.yourview.R
 import `in`.share.yourview.StagedShareBatch
 import `in`.share.yourview.data.PinParser
 import `in`.share.yourview.data.ShareStagingHelper
 import `in`.share.yourview.ui.theme.JetBrainsMonoFontFamily
+import `in`.share.yourview.ui.theme.YvBackground
 import `in`.share.yourview.ui.theme.YvBorder
+import `in`.share.yourview.ui.theme.YvErrorBg
+import `in`.share.yourview.ui.theme.YvErrorInk
 import `in`.share.yourview.ui.theme.YvInk
 import `in`.share.yourview.ui.theme.YvMuted
 import `in`.share.yourview.ui.theme.YvPrimary
 import `in`.share.yourview.ui.theme.YvPrimaryDark
 import `in`.share.yourview.ui.theme.YvSoftAccent
 import `in`.share.yourview.ui.theme.YvSurface
+import `in`.share.yourview.ui.theme.YvWarningBg
+import `in`.share.yourview.ui.theme.YvWarningInk
 import `in`.share.yourview.webview.ChatSelectableItem
 import `in`.share.yourview.webview.WhatsAppBlobCapture
+import java.util.Locale
+
+private enum class SelectFilter(val label: String) {
+    ALL("All"),
+    DOCS("Docs"),
+    MEDIA("Media"),
+    TEXT("Text")
+}
+
+private data class FileBadgeStyle(
+    val label: String,
+    val bgColor: Color,
+    val fgColor: Color
+)
+
+private fun resolveDocumentBadgeStyle(fileName: String, mimeType: String = "", kind: String = ""): FileBadgeStyle {
+    val ext = fileName.substringAfterLast('.', "").uppercase(Locale.US).take(5)
+    val mime = mimeType.lowercase(Locale.US)
+    return when {
+        ext == "PDF" || mime.contains("pdf") ->
+            FileBadgeStyle("PDF", YvErrorBg, YvErrorInk)
+        ext in listOf("DOC", "DOCX", "RTF", "ODT") || mime.contains("word") ->
+            FileBadgeStyle(ext.ifBlank { "DOC" }, Color(0xFFE5EEFA), Color(0xFF1D4ED8))
+        ext in listOf("XLS", "XLSX", "CSV", "ODS") || mime.contains("sheet") || mime.contains("excel") || mime.contains("csv") ->
+            FileBadgeStyle(ext.ifBlank { "XLS" }, YvSoftAccent, YvPrimaryDark)
+        ext in listOf("PPT", "PPTX", "ODP") || mime.contains("presentation") ->
+            FileBadgeStyle(ext.ifBlank { "PPT" }, YvWarningBg, YvWarningInk)
+        ext in listOf("ZIP", "RAR", "7Z", "TAR", "GZ") || mime.contains("zip") || mime.contains("archive") ->
+            FileBadgeStyle(ext.ifBlank { "ZIP" }, Color(0xFFF3ECE7), Color(0xFF6B4226))
+        ext in listOf("TXT", "MD", "JSON", "XML", "LOG") || kind == "text" || mime.startsWith("text/") ->
+            FileBadgeStyle(ext.ifBlank { "TXT" }, Color(0xFFECEFF4), YvInk)
+        kind == "image" || mime.startsWith("image/") ->
+            FileBadgeStyle(ext.ifBlank { "IMG" }, YvSoftAccent, YvPrimaryDark)
+        kind == "video" || mime.startsWith("video/") ->
+            FileBadgeStyle(ext.ifBlank { "VID" }, Color(0xFFEDE9FE), Color(0xFF5B21B6))
+        kind == "audio" || mime.startsWith("audio/") ->
+            FileBadgeStyle(ext.ifBlank { "AUD" }, YvWarningBg, YvWarningInk)
+        ext.isNotBlank() ->
+            FileBadgeStyle(ext, YvSoftAccent, YvPrimaryDark)
+        else ->
+            FileBadgeStyle("FILE", YvSoftAccent, YvPrimaryDark)
+    }
+}
+
+@Composable
+private fun FileTypeBadgeTile(
+    fileName: String,
+    mimeType: String = "",
+    kind: String = "",
+    thumbnailBitmap: ImageBitmap? = null
+) {
+    if (thumbnailBitmap != null) {
+        Image(
+            bitmap = thumbnailBitmap,
+            contentDescription = fileName,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .border(1.dp, YvBorder, RoundedCornerShape(8.dp))
+        )
+        return
+    }
+
+    val badge = remember(fileName, mimeType, kind) {
+        resolveDocumentBadgeStyle(fileName, mimeType, kind)
+    }
+    Box(
+        modifier = Modifier
+            .size(44.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .background(badge.bgColor)
+            .border(1.dp, badge.fgColor.copy(alpha = 0.16f), RoundedCornerShape(8.dp)),
+        contentAlignment = Alignment.Center
+    ) {
+        when (kind) {
+            "image" -> Icon(
+                imageVector = Icons.Default.Image,
+                contentDescription = null,
+                tint = badge.fgColor,
+                modifier = Modifier.size(22.dp)
+            )
+            "video" -> Icon(
+                imageVector = Icons.Default.Movie,
+                contentDescription = null,
+                tint = badge.fgColor,
+                modifier = Modifier.size(22.dp)
+            )
+            "audio" -> Icon(
+                imageVector = Icons.Default.Audiotrack,
+                contentDescription = null,
+                tint = badge.fgColor,
+                modifier = Modifier.size(22.dp)
+            )
+            "text" -> Icon(
+                imageVector = Icons.Default.TextFields,
+                contentDescription = null,
+                tint = badge.fgColor,
+                modifier = Modifier.size(20.dp)
+            )
+            else -> {
+                if (badge.label.length <= 4) {
+                    Text(
+                        text = badge.label,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontFamily = JetBrainsMonoFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp
+                        ),
+                        color = badge.fgColor,
+                        maxLines = 1
+                    )
+                } else {
+                    Icon(
+                        imageVector = Icons.Default.Description,
+                        contentDescription = null,
+                        tint = badge.fgColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SelectionCircleBadge(selected: Boolean) {
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(if (selected) YvPrimary else YvSurface)
+            .border(
+                width = if (selected) 0.dp else 1.5.dp,
+                color = if (selected) YvPrimary else YvBorder,
+                shape = CircleShape
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        if (selected) {
+            Icon(
+                imageVector = Icons.Default.Check,
+                contentDescription = "Selected",
+                tint = Color.White,
+                modifier = Modifier.size(15.dp)
+            )
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -95,7 +263,7 @@ fun ShareReviewBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = YvSurface,
-        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
     ) {
         Column(
             modifier = Modifier
@@ -112,8 +280,8 @@ fun ShareReviewBottomSheet(
                     painter = painterResource(id = R.drawable.ic_yv_logo),
                     contentDescription = null,
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(8.dp))
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -134,13 +302,13 @@ fun ShareReviewBottomSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 240.dp),
+                    .heightIn(max = 320.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(batch.items, key = { it.id }) { item ->
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.background,
+                        shape = RoundedCornerShape(10.dp),
+                        color = YvBackground,
                         border = BorderStroke(1.dp, YvBorder)
                     ) {
                         Row(
@@ -148,25 +316,26 @@ fun ShareReviewBottomSheet(
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.Description,
-                                contentDescription = null,
-                                tint = YvPrimary,
-                                modifier = Modifier.size(20.dp)
+                            FileTypeBadgeTile(
+                                fileName = item.displayName,
+                                mimeType = item.mimeType
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = item.displayName,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = YvInk,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = item.previewSnippet?.let { "\"$it\"" }
-                                        ?: "${ShareStagingHelper.formatBytes(item.sizeBytes)} · ${item.mimeType}",
+                                        ?: ShareStagingHelper.formatBytes(item.sizeBytes),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = YvMuted,
                                     maxLines = 2,
@@ -180,7 +349,8 @@ fun ShareReviewBottomSheet(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Remove ${item.displayName}",
-                                    tint = YvMuted
+                                    tint = YvMuted,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -190,14 +360,14 @@ fun ShareReviewBottomSheet(
 
             if (batch.items.size >= 2) {
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = YvSoftAccent,
                     border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.25f))
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
@@ -241,7 +411,7 @@ fun ShareReviewBottomSheet(
                         .weight(1f)
                         .height(48.dp)
                         .testTag("review_cancel_button"),
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, YvBorder)
                 ) {
                     Text(stringResource(R.string.review_cancel_btn), color = YvInk)
@@ -254,7 +424,7 @@ fun ShareReviewBottomSheet(
                         .weight(1.7f)
                         .height(48.dp)
                         .testTag("review_confirm_send_button"),
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
                 ) {
                     if (isBundlingZip) {
@@ -303,7 +473,7 @@ fun WhatsAppBlobBottomSheet(
         onDismissRequest = onAddMore,
         sheetState = sheetState,
         containerColor = YvSurface,
-        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+        shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
     ) {
         Column(
             modifier = Modifier
@@ -321,7 +491,7 @@ fun WhatsAppBlobBottomSheet(
                     contentDescription = null,
                     modifier = Modifier
                         .size(36.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -334,23 +504,25 @@ fun WhatsAppBlobBottomSheet(
                         color = YvInk
                     )
                     Text(
-                        text = "${captures.size} captured file(s) · ${ShareStagingHelper.formatBytes(totalBytes)}",
+                        text = "${captures.size} file(s) ready · ${ShareStagingHelper.formatBytes(totalBytes)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = YvMuted
                     )
                 }
             }
 
+            HorizontalDivider(color = YvBorder)
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 220.dp),
+                    .heightIn(max = 280.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(captures, key = { it.id }) { capture ->
                     Surface(
-                        shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.background,
+                        shape = RoundedCornerShape(10.dp),
+                        color = YvBackground,
                         border = BorderStroke(1.dp, YvBorder)
                     ) {
                         Row(
@@ -358,25 +530,26 @@ fun WhatsAppBlobBottomSheet(
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Default.UploadFile,
-                                contentDescription = null,
-                                tint = YvPrimary,
-                                modifier = Modifier.size(22.dp)
+                            FileTypeBadgeTile(
+                                fileName = capture.fileName,
+                                mimeType = capture.mimeType
                             )
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = capture.fileName,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = YvInk,
-                                    maxLines = 1,
+                                    maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Acct ${capture.accountIndex} · ${ShareStagingHelper.formatBytes(capture.sizeBytes)} · ${capture.mimeType}",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
+                                    text = "Account ${capture.accountIndex} · ${ShareStagingHelper.formatBytes(capture.sizeBytes)}",
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = YvMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -384,12 +557,13 @@ fun WhatsAppBlobBottomSheet(
                             }
                             IconButton(
                                 onClick = { onRemoveItem(capture.id) },
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Remove ${capture.fileName}",
-                                    tint = YvMuted
+                                    tint = YvMuted,
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
@@ -399,7 +573,7 @@ fun WhatsAppBlobBottomSheet(
 
             if (captures.size >= 2) {
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = YvSoftAccent,
                     border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.25f))
                 ) {
@@ -441,8 +615,8 @@ fun WhatsAppBlobBottomSheet(
             }
 
             Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = MaterialTheme.colorScheme.background,
+                shape = RoundedCornerShape(10.dp),
+                color = YvBackground,
                 border = BorderStroke(1.dp, YvBorder)
             ) {
                 Row(
@@ -480,7 +654,7 @@ fun WhatsAppBlobBottomSheet(
                         .weight(0.9f)
                         .height(48.dp)
                         .testTag("wa_bridge_clear_button"),
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, YvBorder)
                 ) {
                     Text(stringResource(R.string.wa_bridge_save_skip), color = YvInk)
@@ -492,7 +666,7 @@ fun WhatsAppBlobBottomSheet(
                         .weight(1.1f)
                         .height(48.dp)
                         .testTag("wa_bridge_add_more_button"),
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, YvPrimary)
                 ) {
                     Text(stringResource(R.string.wa_bridge_add_more), color = YvPrimaryDark)
@@ -505,7 +679,7 @@ fun WhatsAppBlobBottomSheet(
                         .weight(1.4f)
                         .height(48.dp)
                         .testTag("wa_bridge_upload_button"),
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
                 ) {
                     if (isBundlingZip) {
@@ -547,34 +721,58 @@ fun WhatsAppChatSelectSheet(
         mutableStateOf(if (items.size == 1) setOf(items.first().id) else emptySet())
     }
     var bundleAsZip by remember { mutableStateOf(false) }
+    var activeFilter by remember { mutableStateOf(SelectFilter.ALL) }
+
+    val docCount = remember(items) { items.count { it.kind == "document" } }
+    val mediaCount = remember(items) { items.count { it.kind in listOf("image", "video", "audio") } }
+    val textCount = remember(items) { items.count { it.kind == "text" } }
+
+    val filteredItems = remember(items, activeFilter) {
+        when (activeFilter) {
+            SelectFilter.ALL -> items
+            SelectFilter.DOCS -> items.filter { it.kind == "document" }
+            SelectFilter.MEDIA -> items.filter { it.kind in listOf("image", "video", "audio") }
+            SelectFilter.TEXT -> items.filter { it.kind == "text" }
+        }
+    }
 
     val selectedItems = items.filter { it.id in selectedIds }
-    val allSelected = selectedIds.size == items.size && items.isNotEmpty()
+    val filteredIds = filteredItems.map { it.id }.toSet()
+    val allVisibleSelected = filteredIds.isNotEmpty() && filteredIds.all { it in selectedIds }
+
+    val filterOptions = buildList {
+        add(SelectFilter.ALL to items.size)
+        if (docCount > 0) add(SelectFilter.DOCS to docCount)
+        if (mediaCount > 0) add(SelectFilter.MEDIA to mediaCount)
+        if (textCount > 0) add(SelectFilter.TEXT to textCount)
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
         containerColor = YvSurface,
-        shape = RoundedCornerShape(topStart = 12.dp, topEnd = 12.dp)
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        dragHandle = null
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(horizontal = 18.dp)
+                .padding(top = 16.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            // Clean Editorial Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.ic_yv_logo),
                     contentDescription = null,
                     modifier = Modifier
                         .size(34.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -585,42 +783,167 @@ fun WhatsAppChatSelectSheet(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${selectedItems.size} of ${items.size} loaded · pick any",
+                        text = "${items.size} found in chat · pick any",
                         style = MaterialTheme.typography.bodySmall,
-                        color = YvMuted
+                        color = YvMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                TextButton(
-                    onClick = onScanOlder,
-                    modifier = Modifier.testTag("wa_scan_older_button")
+
+                if (selectedItems.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = YvSoftAccent,
+                        border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.35f))
+                    ) {
+                        Text(
+                            text = "${selectedItems.size} selected",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                            color = YvPrimaryDark,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(48.dp)
                 ) {
-                    Text(
-                        text = "+ Older",
-                        color = YvPrimaryDark
+                    Icon(
+                        imageVector = Icons.Default.Close,
+                        contentDescription = stringResource(R.string.review_cancel_btn),
+                        tint = YvMuted
                     )
                 }
-                TextButton(
-                    onClick = {
-                        selectedIds = if (allSelected) emptySet() else items.map { it.id }.toSet()
-                    },
-                    modifier = Modifier.testTag("wa_select_all_toggle")
+            }
+
+            // Category Filter Chips + Compact Action Pills
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (filterOptions.size > 2) {
+                    LazyRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(end = 4.dp)
+                    ) {
+                        items(filterOptions) { (filter, count) ->
+                            val isSelected = activeFilter == filter
+                            Surface(
+                                modifier = Modifier
+                                    .height(36.dp)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .clickable { activeFilter = filter },
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (isSelected) YvPrimary else YvBackground,
+                                border = BorderStroke(1.dp, if (isSelected) YvPrimaryDark else YvBorder)
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = "${filter.label} ($count)",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = if (isSelected) Color.White else YvInk
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = if (allSelected) "Clear" else "Select All",
-                        color = YvPrimary
-                    )
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable(onClick = onScanOlder)
+                            .testTag("wa_scan_older_button"),
+                        shape = RoundedCornerShape(8.dp),
+                        color = YvBackground,
+                        border = BorderStroke(1.dp, YvBorder)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.History,
+                                contentDescription = null,
+                                tint = YvPrimaryDark,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Load Older",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = YvPrimaryDark,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Surface(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(40.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                selectedIds = if (allVisibleSelected) {
+                                    selectedIds - filteredIds
+                                } else {
+                                    selectedIds + filteredIds
+                                }
+                            }
+                            .testTag("wa_select_all_toggle"),
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (allVisibleSelected) YvSoftAccent else YvBackground,
+                        border = BorderStroke(
+                            1.dp,
+                            if (allVisibleSelected) YvPrimary else YvBorder
+                        )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DoneAll,
+                                contentDescription = null,
+                                tint = YvPrimaryDark,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (allVisibleSelected) "Clear Visible" else "Select All",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = YvPrimaryDark,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
 
             HorizontalDivider(color = YvBorder)
 
+            // Clean Selectable Item Cards
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 280.dp),
+                    .heightIn(min = 160.dp, max = 380.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(items, key = { it.id }) { item ->
+                items(filteredItems, key = { it.id }) { item ->
                     val isChecked = item.id in selectedIds
                     val thumbBitmap = remember(item.thumbnailBase64) {
                         val raw = item.thumbnailBase64?.substringAfter(',', item.thumbnailBase64)
@@ -631,86 +954,84 @@ fun WhatsAppChatSelectSheet(
                         }.getOrNull()
                     }
 
+                    val cleanSubtitle = remember(item.subtitle, item.kind, item.title) {
+                        val raw = item.subtitle.trim()
+                        when {
+                            raw.equals("Tap Send to download & bridge document", ignoreCase = true) -> {
+                                val ext = item.title.substringAfterLast('.', "").uppercase(Locale.US)
+                                if (ext.isNotBlank() && ext.length <= 5) "$ext document" else "Document"
+                            }
+                            raw.isNotBlank() -> raw
+                            item.kind == "image" -> "Photo"
+                            item.kind == "video" -> "Video"
+                            item.kind == "audio" -> "Audio clip"
+                            item.kind == "text" -> "Chat message"
+                            else -> "File"
+                        }
+                    }
+
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(6.dp))
+                            .clip(RoundedCornerShape(10.dp))
                             .clickable {
                                 selectedIds = if (isChecked) selectedIds - item.id else selectedIds + item.id
                             },
-                        shape = RoundedCornerShape(6.dp),
-                        color = if (isChecked) YvSoftAccent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.background,
-                        border = BorderStroke(1.dp, if (isChecked) YvPrimary else YvBorder)
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (isChecked) YvSoftAccent.copy(alpha = 0.65f) else YvBackground,
+                        border = BorderStroke(
+                            width = if (isChecked) 1.5.dp else 1.dp,
+                            color = if (isChecked) YvPrimary else YvBorder
+                        )
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Checkbox(
-                                checked = isChecked,
-                                onCheckedChange = { checked ->
-                                    selectedIds = if (checked) selectedIds + item.id else selectedIds - item.id
-                                },
-                                colors = CheckboxDefaults.colors(
-                                    checkedColor = YvPrimary,
-                                    uncheckedColor = YvMuted
-                                )
+                            FileTypeBadgeTile(
+                                fileName = item.title,
+                                kind = item.kind,
+                                thumbnailBitmap = thumbBitmap
                             )
 
-                            if (thumbBitmap != null) {
-                                Image(
-                                    bitmap = thumbBitmap,
-                                    contentDescription = item.title,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(42.dp)
-                                        .clip(RoundedCornerShape(6.dp))
-                                )
-                            } else {
-                                val icon = when (item.kind) {
-                                    "image" -> Icons.Default.Image
-                                    "video" -> Icons.Default.Movie
-                                    "audio" -> Icons.Default.Audiotrack
-                                    "text" -> Icons.Default.TextFields
-                                    else -> Icons.Default.Description
-                                }
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = null,
-                                    tint = YvPrimaryDark,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                            }
-
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
                                 Text(
                                     text = item.title,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
                                     color = YvInk,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = cleanSubtitle,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = YvMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                if (item.subtitle.isNotBlank()) {
-                                    Text(
-                                        text = item.subtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = YvMuted,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
                             }
+
+                            SelectionCircleBadge(selected = isChecked)
                         }
                     }
                 }
             }
 
-            if (selectedItems.size >= 2) {
+            AnimatedVisibility(
+                visible = selectedItems.size >= 2,
+                enter = fadeIn() + expandVertically(),
+                exit = fadeOut() + shrinkVertically()
+            ) {
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(10.dp),
                     color = YvSoftAccent,
                     border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.25f))
                 ) {
@@ -759,7 +1080,7 @@ fun WhatsAppChatSelectSheet(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp),
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(8.dp),
                     border = BorderStroke(1.dp, YvBorder)
                 ) {
                     Text(stringResource(R.string.review_cancel_btn), color = YvInk)
@@ -775,15 +1096,19 @@ fun WhatsAppChatSelectSheet(
                     },
                     enabled = selectedItems.isNotEmpty() || !hasValidPin,
                     modifier = Modifier
-                        .weight(1.7f)
+                        .weight(1.8f)
                         .height(48.dp)
                         .testTag("wa_select_send_button"),
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(8.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
                 ) {
                     Text(
                         text = if (hasValidPin) {
-                            "Send (${selectedItems.size}) to $activePin"
+                            if (selectedItems.isEmpty()) {
+                                "Select files to send"
+                            } else {
+                                "Send (${selectedItems.size}) to $activePin"
+                            }
                         } else {
                             stringResource(R.string.wa_select_pair_btn)
                         },

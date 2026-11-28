@@ -5,14 +5,18 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -21,6 +25,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -37,19 +42,22 @@ import `in`.share.yourview.ui.theme.YvPrimary
 import `in`.share.yourview.ui.theme.YvPrimaryDark
 import `in`.share.yourview.ui.theme.YvSoftAccent
 import `in`.share.yourview.ui.theme.YvSurface
+import kotlin.math.roundToInt
 
 @Composable
 fun UpdateAvailableDialog(
     updateInfo: AppUpdateInfo,
-    onUpdateNow: (String) -> Unit,
+    isDownloading: Boolean = false,
+    downloadProgress: Float? = null,
+    onUpdateNow: (AppUpdateInfo) -> Unit,
     onDismiss: () -> Unit
 ) {
     AlertDialog(
         onDismissRequest = {
-            if (!updateInfo.mandatory) onDismiss()
+            if (!updateInfo.mandatory && !isDownloading) onDismiss()
         },
         containerColor = YvSurface,
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(10.dp),
         title = {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -60,7 +68,7 @@ fun UpdateAvailableDialog(
                     contentDescription = stringResource(R.string.app_name),
                     modifier = Modifier
                         .size(38.dp)
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
                 )
                 Text(
                     text = stringResource(R.string.update_dialog_title),
@@ -72,7 +80,7 @@ fun UpdateAvailableDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(
-                    shape = RoundedCornerShape(4.dp),
+                    shape = RoundedCornerShape(6.dp),
                     color = YvSoftAccent,
                     border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.25f))
                 ) {
@@ -96,21 +104,68 @@ fun UpdateAvailableDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = YvMuted
                 )
+
+                if (isDownloading) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val pctText = downloadProgress?.let {
+                            "Downloading update… ${(it * 100f).roundToInt()}%"
+                        } ?: "Downloading update package…"
+                        Text(
+                            text = pctText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = YvPrimaryDark
+                        )
+                        if (downloadProgress != null) {
+                            LinearProgressIndicator(
+                                progress = { downloadProgress },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                color = YvPrimary,
+                                trackColor = YvSoftAccent
+                            )
+                        } else {
+                            LinearProgressIndicator(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp)),
+                                color = YvPrimary,
+                                trackColor = YvSoftAccent
+                            )
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onUpdateNow(updateInfo.apkUrl) },
+                onClick = { onUpdateNow(updateInfo) },
+                enabled = !isDownloading,
                 modifier = Modifier
                     .height(48.dp)
                     .testTag("update_now_button"),
                 shape = RoundedCornerShape(6.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
             ) {
-                Text(stringResource(R.string.update_now_btn))
+                if (isDownloading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Downloading…")
+                } else {
+                    Text(stringResource(R.string.update_now_btn))
+                }
             }
         },
-        dismissButton = if (!updateInfo.mandatory) {
+        dismissButton = if (!updateInfo.mandatory && !isDownloading) {
             {
                 OutlinedButton(
                     onClick = onDismiss,

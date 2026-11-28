@@ -252,7 +252,29 @@ class BlobDownloaderBridge(
          */
         val BRIDGE_JS_SCRIPT: String = """
             (function() {
-                if (window.__yvBridgeInstalled) return;
+                function isLoggedInWorkspacePresent() {
+                    return !!(document.querySelector('#pane-side') || document.querySelector('#main'));
+                }
+
+                window.__yvEnsureBridgeObservers = function() {
+                    try {
+                        if (!window.__yvLayoutObserver && typeof MutationObserver !== 'undefined') {
+                            window.__yvLayoutObserver = new MutationObserver(function() {
+                                window.__yvScheduleLayoutUpdate && window.__yvScheduleLayoutUpdate();
+                            });
+                        }
+                        if (window.__yvLayoutObserver && document.body && !window.__yvObserverAttachedBody) {
+                            window.__yvObserverAttachedBody = document.body;
+                            window.__yvLayoutObserver.observe(document.body, { childList: true, subtree: true });
+                        }
+                    } catch (e) {}
+                };
+
+                if (window.__yvBridgeInstalled) {
+                    window.__yvEnsureBridgeObservers();
+                    window.__yvScheduleLayoutUpdate && window.__yvScheduleLayoutUpdate();
+                    return;
+                }
                 window.__yvBridgeInstalled = true;
                 window.__yvBlobMeta = window.__yvBlobMeta || {};
                 window.__yvProtectedBlobs = window.__yvProtectedBlobs || {};
@@ -262,6 +284,48 @@ class BlobDownloaderBridge(
                 window.__yvLayoutTimer = null;
                 window.__yvBlobEventSeq = window.__yvBlobEventSeq || 0;
                 window.__yvDocIdxSeq = window.__yvDocIdxSeq || 1;
+
+                // Prevent QR code / Link-with-phone-number reset when shifting between apps on the same phone
+                try {
+                    var origHiddenDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'hidden') ||
+                        Object.getOwnPropertyDescriptor(HTMLDocument.prototype, 'hidden');
+                    var origVisDesc = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState') ||
+                        Object.getOwnPropertyDescriptor(HTMLDocument.prototype, 'visibilityState');
+
+                    if (origHiddenDesc && origHiddenDesc.get) {
+                        Object.defineProperty(document, 'hidden', {
+                            configurable: true,
+                            get: function() {
+                                if (!isLoggedInWorkspacePresent()) return false;
+                                return origHiddenDesc.get.call(document);
+                            }
+                        });
+                    }
+                    if (origVisDesc && origVisDesc.get) {
+                        Object.defineProperty(document, 'visibilityState', {
+                            configurable: true,
+                            get: function() {
+                                if (!isLoggedInWorkspacePresent()) return 'visible';
+                                return origVisDesc.get.call(document);
+                            }
+                        });
+                    }
+                    document.addEventListener('visibilitychange', function(ev) {
+                        if (!isLoggedInWorkspacePresent()) {
+                            ev.stopImmediatePropagation();
+                        }
+                    }, true);
+                    window.addEventListener('pagehide', function(ev) {
+                        if (!isLoggedInWorkspacePresent()) {
+                            ev.stopImmediatePropagation();
+                        }
+                    }, true);
+                    window.addEventListener('blur', function(ev) {
+                        if (!isLoggedInWorkspacePresent()) {
+                            ev.stopImmediatePropagation();
+                        }
+                    }, true);
+                } catch (e) {}
 
                 var origCreateObjectURL = URL.createObjectURL;
                 if (origCreateObjectURL) {
@@ -771,6 +835,9 @@ class BlobDownloaderBridge(
                         if (isNaN(idx) || idx < 0) idx = window.__yvDocIdxSeq++;
                         clickTarget.setAttribute('data-yv-doc-idx', String(idx));
                         var docTitle = extractDocTitleFromRow(canonicalRow) || ('Document_' + idx);
+                        var extLabel = docTitle.indexOf('.') !== -1
+                            ? docTitle.split('.').pop().toUpperCase() + ' file'
+                            : 'Document';
                         var compactSub = rowText
                             .replace(docTitle, '')
                             .replace(/\bForwarded\b/gi, '')
@@ -781,7 +848,7 @@ class BlobDownloaderBridge(
                             id: msgDataId ? ('doc_' + msgDataId) : ('doc_' + idx + '_' + docTitle),
                             kind: 'document',
                             title: docTitle,
-                            subtitle: compactSub || 'Tap Send to download & bridge document',
+                            subtitle: compactSub || extLabel,
                             blobUrl: null,
                             docIndex: idx,
                             msgDataId: msgDataId || null,
@@ -925,7 +992,77 @@ class BlobDownloaderBridge(
                     var style = document.createElement('style');
                     style.id = '__yv_responsive_css';
                     style.textContent = `
-                        html.yv-mobile-fit, html.yv-mobile-fit body {
+                        /* Pre-login QR & Phone Number Linking screen: allow scrolling & single-column mobile fit */
+                        html.yv-mobile-fit[data-yv-login="1"],
+                        html.yv-mobile-fit[data-yv-login="1"] body {
+                            width: 100% !important;
+                            min-width: 0 !important;
+                            max-width: 100vw !important;
+                            height: auto !important;
+                            min-height: 100% !important;
+                            overflow-x: hidden !important;
+                            overflow-y: auto !important;
+                            margin: 0 !important;
+                            padding: 0 !important;
+                            -webkit-overflow-scrolling: touch !important;
+                        }
+                        html.yv-mobile-fit[data-yv-login="1"] #app,
+                        html.yv-mobile-fit[data-yv-login="1"] .app-wrapper-web,
+                        html.yv-mobile-fit[data-yv-login="1"] .landing-wrapper,
+                        html.yv-mobile-fit[data-yv-login="1"] .landing-window,
+                        html.yv-mobile-fit[data-yv-login="1"] .landing-main {
+                            width: 100% !important;
+                            min-width: 0 !important;
+                            max-width: 100vw !important;
+                            height: auto !important;
+                            min-height: 0 !important;
+                            box-sizing: border-box !important;
+                        }
+                        html.yv-mobile-fit[data-yv-login="1"] .landing-wrapper {
+                            padding: 12px 10px 24px 10px !important;
+                        }
+                        html.yv-mobile-fit[data-yv-login="1"] .landing-header {
+                            width: 100% !important;
+                            min-width: 0 !important;
+                            padding: 10px 12px !important;
+                            margin: 0 auto 8px auto !important;
+                            box-sizing: border-box !important;
+                        }
+                        html.yv-mobile-fit[data-yv-login="1"] .landing-window {
+                            margin: 0 auto !important;
+                            border-radius: 10px !important;
+                        }
+                        html.yv-mobile-fit[data-yv-login="1"] .landing-main {
+                            flex-direction: column !important;
+                            align-items: center !important;
+                            padding: 16px 14px !important;
+                            gap: 16px !important;
+                        }
+                        html.yv-mobile-fit[data-yv-login="1"] .landing-main > div {
+                            width: 100% !important;
+                            min-width: 0 !important;
+                            max-width: 100% !important;
+                            margin: 0 !important;
+                            padding: 0 !important;
+                            box-sizing: border-box !important;
+                        }
+                        html.yv-mobile-fit[data-yv-login="1"] canvas,
+                        html.yv-mobile-fit[data-yv-login="1"] img {
+                            max-width: 100% !important;
+                            object-fit: contain !important;
+                        }
+                        html.yv-mobile-fit[data-yv-login="1"] img {
+                            height: auto !important;
+                        }
+                        html.yv-mobile-fit[data-yv-login="1"] input,
+                        html.yv-mobile-fit[data-yv-login="1"] button {
+                            max-width: 100% !important;
+                            box-sizing: border-box !important;
+                        }
+
+                        /* Logged-in Mobile Workspace Shell */
+                        html.yv-mobile-fit[data-yv-pane],
+                        html.yv-mobile-fit[data-yv-pane] body {
                             width: 100% !important;
                             height: 100% !important;
                             min-height: 100% !important;
@@ -936,24 +1073,27 @@ class BlobDownloaderBridge(
                             margin: 0 !important;
                             padding: 0 !important;
                         }
-                        html.yv-mobile-fit #app,
-                        html.yv-mobile-fit #app > div,
-                        html.yv-mobile-fit .app-wrapper-web,
-                        html.yv-mobile-fit [data-testid="app-wrapper"],
-                        html.yv-mobile-fit .two,
-                        html.yv-mobile-fit [data-yv-shell="1"],
-                        html.yv-mobile-fit [data-yv-role="side"],
-                        html.yv-mobile-fit [data-yv-role="main"],
-                        html.yv-mobile-fit #pane-side,
-                        html.yv-mobile-fit #main {
+                        html.yv-mobile-fit[data-yv-pane] #app,
+                        html.yv-mobile-fit[data-yv-pane] #app > div,
+                        html.yv-mobile-fit[data-yv-pane] .app-wrapper-web,
+                        html.yv-mobile-fit[data-yv-pane] [data-testid="app-wrapper"],
+                        html.yv-mobile-fit[data-yv-pane] .two,
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-shell="1"],
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="content"],
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="side"],
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="main"],
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"],
+                        html.yv-mobile-fit[data-yv-pane] #pane-side,
+                        html.yv-mobile-fit[data-yv-pane] #main {
                             min-width: 0 !important;
                             max-width: 100vw !important;
+                            box-sizing: border-box !important;
                         }
-                        html.yv-mobile-fit #app,
-                        html.yv-mobile-fit #app > div,
-                        html.yv-mobile-fit #app > div > div,
-                        html.yv-mobile-fit .app-wrapper-web,
-                        html.yv-mobile-fit .two {
+                        html.yv-mobile-fit[data-yv-pane] #app,
+                        html.yv-mobile-fit[data-yv-pane] #app > div,
+                        html.yv-mobile-fit[data-yv-pane] #app > div > div,
+                        html.yv-mobile-fit[data-yv-pane] .app-wrapper-web,
+                        html.yv-mobile-fit[data-yv-pane] .two {
                             width: 100% !important;
                             height: 100% !important;
                             min-height: 0 !important;
@@ -966,7 +1106,8 @@ class BlobDownloaderBridge(
                         html.yv-mobile-fit [data-yv-role="promo"] {
                             display: none !important;
                         }
-                        /* Chat List Screen (looks like WhatsApp mobile home tab) */
+
+                        /* List Screen (Chats, Calls, Status, Channels, Communities) */
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-shell="1"] {
                             display: flex !important;
                             flex-direction: column !important;
@@ -974,6 +1115,18 @@ class BlobDownloaderBridge(
                             height: 100% !important;
                             min-height: 100% !important;
                             max-height: 100% !important;
+                            overflow: hidden !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="content"] {
+                            order: 1 !important;
+                            position: relative !important;
+                            flex: 1 1 0% !important;
+                            width: 100vw !important;
+                            height: 0 !important;
+                            min-height: 0 !important;
+                            max-height: 100% !important;
+                            display: flex !important;
+                            flex-direction: row !important;
                             overflow: hidden !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] {
@@ -984,43 +1137,70 @@ class BlobDownloaderBridge(
                             width: 100vw !important;
                             min-width: 100vw !important;
                             max-width: 100vw !important;
-                            height: 0 !important;
+                            height: 100% !important;
                             min-height: 0 !important;
                             max-height: 100% !important;
+                            display: flex !important;
+                            flex-direction: column !important;
                             overflow-x: hidden !important;
+                            overflow-y: auto !important;
                             visibility: visible !important;
                             pointer-events: auto !important;
                             z-index: 1 !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] > div,
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] header,
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-shell="1"] > [data-yv-role="side"] {
+                            height: 0 !important;
+                        }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="subactive"] {
-                            flex: 1 1 100% !important;
+                            flex: 1 1 0% !important;
                             width: 100vw !important;
-                            min-width: 0 !important;
+                            min-width: 100vw !important;
                             max-width: 100vw !important;
+                            height: 100% !important;
+                            min-height: 0 !important;
                             box-sizing: border-box !important;
                             overflow-x: hidden !important;
                             visibility: visible !important;
                             pointer-events: auto !important;
                         }
+                        /* Constrain inner horizontal widths WITHOUT stretching vertical header/search flex heights */
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] > div:not([data-yv-role="subhidden"]):not([data-yv-role="promo"]),
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] header,
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] #pane-side,
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="grid"],
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="list"],
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="listitem"],
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="row"] {
+                            width: 100% !important;
+                            min-width: 0 !important;
+                            max-width: 100vw !important;
+                            box-sizing: border-box !important;
+                            overflow-x: hidden !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="row"] div,
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="listitem"] div {
+                            min-width: 0 !important;
+                            max-width: 100vw !important;
+                        }
+
+                        /* Bottom Workspace Navigation Bar */
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] {
                             order: 2 !important;
                             position: relative !important;
                             left: auto !important;
-                            flex: 0 0 52px !important;
-                            width: 100% !important;
+                            flex: 0 0 54px !important;
+                            width: 100vw !important;
                             min-width: 0 !important;
                             max-width: 100vw !important;
-                            height: 52px !important;
-                            min-height: 52px !important;
-                            max-height: 52px !important;
+                            height: 54px !important;
+                            min-height: 54px !important;
+                            max-height: 54px !important;
                             display: flex !important;
                             flex-direction: row !important;
                             flex-wrap: nowrap !important;
                             align-items: center !important;
-                            justify-content: space-between !important;
-                            padding: 0 6px !important;
+                            justify-content: space-around !important;
+                            padding: 0 4px !important;
                             margin: 0 !important;
                             box-sizing: border-box !important;
                             border: none !important;
@@ -1028,10 +1208,11 @@ class BlobDownloaderBridge(
                             overflow: hidden !important;
                             visibility: visible !important;
                             pointer-events: auto !important;
-                            z-index: 15 !important;
+                            z-index: 30 !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] div,
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] span {
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > div,
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > div > div {
+                            display: flex !important;
                             flex-direction: row !important;
                             align-items: center !important;
                             height: auto !important;
@@ -1040,34 +1221,28 @@ class BlobDownloaderBridge(
                             width: auto !important;
                             min-width: 0 !important;
                             max-width: 100% !important;
-                            margin-top: 0 !important;
-                            margin-bottom: 0 !important;
+                            margin: 0 !important;
+                            padding: 0 !important;
+                            gap: 2px !important;
                             border: none !important;
                             box-sizing: border-box !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > div {
-                            width: 100% !important;
-                            justify-content: space-between !important;
-                            margin: 0 !important;
-                            padding: 0 !important;
-                            gap: 0 !important;
-                        }
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > div > div {
-                            margin: 0 !important;
-                            padding: 0 !important;
-                            gap: 2px !important;
+                            flex: 1 1 auto !important;
+                            justify-content: space-around !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] hr {
                             display: none !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] button,
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] [role="button"] {
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] [role="button"],
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] [role="tab"] {
                             flex: 0 0 auto !important;
                             width: 36px !important;
-                            min-width: 34px !important;
+                            min-width: 32px !important;
                             max-width: 44px !important;
                             height: 36px !important;
-                            min-height: 34px !important;
+                            min-height: 32px !important;
                             max-height: 44px !important;
                             margin: 0 !important;
                             padding: 2px !important;
@@ -1078,8 +1253,10 @@ class BlobDownloaderBridge(
                             pointer-events: auto !important;
                             touch-action: manipulation !important;
                         }
-                        /* Active Chat Screen (100% full-width conversation like WhatsApp mobile) */
-                        html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-shell="1"] {
+
+                        /* Active Conversation / Channel / Drawer Screen */
+                        html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-shell="1"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-role="content"] {
                             display: flex !important;
                             flex-direction: row !important;
                             width: 100vw !important;
@@ -1098,6 +1275,19 @@ class BlobDownloaderBridge(
                             pointer-events: auto !important;
                             z-index: 2 !important;
                         }
+                        html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-role="drawer"] {
+                            position: fixed !important;
+                            inset: 0 !important;
+                            width: 100vw !important;
+                            min-width: 100vw !important;
+                            max-width: 100vw !important;
+                            height: 100% !important;
+                            visibility: visible !important;
+                            pointer-events: auto !important;
+                            z-index: 12 !important;
+                            overflow-x: hidden !important;
+                            overflow-y: auto !important;
+                        }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > header,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > footer,
@@ -1109,6 +1299,16 @@ class BlobDownloaderBridge(
                             max-width: 100% !important;
                             min-width: 0 !important;
                             box-sizing: border-box !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > header > div,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > footer > div {
+                            min-width: 0 !important;
+                            max-width: 100% !important;
+                            box-sizing: border-box !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > header [role="button"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > header button {
+                            flex-shrink: 0 !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [data-testid="msg-container"],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main .message-in,
@@ -1165,11 +1365,13 @@ class BlobDownloaderBridge(
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] svg {
                             flex-shrink: 0 !important;
                         }
-                        /* Keep inactive panes out of layout flow without breaking React/Virtualizer metrics */
+
+                        /* Keep inactive panes offscreen without breaking React/Virtualizer layout */
                         html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-role="side"],
                         html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-role="nav"],
                         html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-role="splash"],
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="main"],
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="drawer"],
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="splash"],
                         html.yv-mobile-fit [data-yv-role="subhidden"] {
                             position: fixed !important;
@@ -1224,19 +1426,21 @@ class BlobDownloaderBridge(
                 function findWorkspaceNavRail() {
                     var bestEl = null;
                     var bestScore = 0;
-                    var candidates = document.querySelectorAll('#app header, #app nav, #app [role="navigation"], header, nav');
+                    var candidates = document.querySelectorAll('#app header, #app nav, #app [role="navigation"], #app [role="tablist"], header, nav');
                     for (var i = 0; i < candidates.length; i++) {
                         var el = candidates[i];
                         if (el.closest && (el.closest('#main') || el.closest('#pane-side'))) continue;
                         var btns = el.querySelectorAll('button, [role="button"], [role="tab"]');
                         if (btns.length < 4) continue;
-                        var score = (el.tagName === 'HEADER' ? 100 : 40) + btns.length;
+                        var kwHits = 0;
                         for (var b = 0; b < btns.length; b++) {
                             var lbl = ((btns[b].getAttribute('aria-label') || '') + ' ' + (btns[b].getAttribute('title') || '')).toLowerCase();
                             if (/chat|call|status|update|channel|communit|meta/i.test(lbl)) {
-                                score += 25;
+                                kwHits++;
                             }
                         }
+                        if (kwHits < 2) continue;
+                        var score = (el.tagName === 'HEADER' || el.tagName === 'NAV' ? 100 : 50) + kwHits * 30 + btns.length;
                         if (score > bestScore) {
                             bestScore = score;
                             bestEl = el;
@@ -1268,7 +1472,6 @@ class BlobDownloaderBridge(
                                 if (parent.classList.contains('two') || parent.children.length >= 3) {
                                     return best;
                                 }
-                                // Keep climbing one level if parent is just wrapping nav + inner split or verify horizontal split
                                 var st = window.getComputedStyle(parent);
                                 if (st.display === 'flex' || st.display === 'inline-flex' || st.display === 'grid' || st.display === 'inline-grid') {
                                     return best;
@@ -1353,20 +1556,22 @@ class BlobDownloaderBridge(
                         return false;
                     }
                     var txt = (el.innerText || el.textContent || '').trim();
-                    var hasIdleText = /Send and receive messages without keeping your phone online|Download WhatsApp|Get WhatsApp for|End-to-end encrypted|Use WhatsApp on up to|Click on a contact to view|Your personal calls are end-to-end encrypted|Stay updated on topics|Discover channels|Select a chat|Share status updates|Create a community/i.test(txt);
+                    var hasIdleText = /Send and receive messages without keeping your phone online|Download WhatsApp|Get WhatsApp for|End-to-end encrypted|Use WhatsApp on up to|Click on a contact to view|Your personal calls are end-to-end encrypted|Make calls from WhatsApp Web|Stay updated on topics|Discover channels|Select a chat|Share status updates|Create a community|Stay connected with a community/i.test(txt);
                     var hasInteractiveList = !!(el.querySelector && el.querySelector('[role="row"], [role="listitem"], [role="gridcell"], input[type="text"], input[type="search"]'));
+                    var hasInteractiveAction = !!(el.querySelector && el.querySelector('button, [role="button"], a[href], img, video'));
                     var hasHeader = !!(el.querySelector && el.querySelector('header'));
                     if (hasIdleText && !hasInteractiveList && !hasHeader) return true;
-                    if (!hasInteractiveList && !hasHeader && txt.length < 280) return true;
+                    if (!hasInteractiveList && !hasInteractiveAction && !hasHeader && txt.length < 320) return true;
                     return false;
                 }
 
-                function isActiveDetailPanel(el) {
+                function isConversationDetailPanel(el, paneSide) {
                     if (!el || isIdleDesktopSplash(el)) return false;
                     if (el.querySelector && el.querySelector('#main')) return true;
-                    var hasHeader = !!(el.querySelector && el.querySelector('header'));
-                    var hasFeedOrBody = !!(el.querySelector && el.querySelector('[role="row"], [role="application"], [role="textbox"], [contenteditable="true"], footer, button[aria-label*="Follow" i]'));
-                    return hasHeader && hasFeedOrBody;
+                    if (paneSide && el.contains(paneSide)) return false;
+                    // Only treat as detail panel if it has a composer/feed/follow action (not left list search)
+                    var hasComposerOrFeed = !!(el.querySelector && el.querySelector('footer, [role="textbox"][contenteditable="true"], [data-testid="conversation-panel-messages"], button[aria-label*="Follow" i]'));
+                    return hasComposerOrFeed;
                 }
 
                 function getNavButtonLabel(btn) {
@@ -1404,19 +1609,16 @@ class BlobDownloaderBridge(
 
                 function detectSelectedNavTab(navCol) {
                     if (navCol && navCol.querySelectorAll) {
-                        var activeBtns = navCol.querySelectorAll('[aria-selected="true"], [aria-pressed="true"], [aria-current], [data-active="true"]');
+                        var activeBtns = navCol.querySelectorAll('[aria-selected="true"], [aria-pressed="true"], [aria-current="page"], [aria-current="true"], [data-active="true"]');
                         for (var i = 0; i < activeBtns.length; i++) {
                             var tab = classifyTabLabel(getNavButtonLabel(activeBtns[i]));
                             if (tab) return tab;
                         }
-                        // Fallback: check pill background color on nav buttons (e.g. active Calls/Status button)
-                        var allBtns = navCol.querySelectorAll('button, [role="button"], [role="tab"]');
-                        for (var j = 0; j < allBtns.length; j++) {
-                            var st = window.getComputedStyle(allBtns[j]);
-                            if (st.backgroundColor && st.backgroundColor !== 'rgba(0, 0, 0, 0)' && st.backgroundColor !== 'transparent') {
-                                var pillTab = classifyTabLabel(getNavButtonLabel(allBtns[j]));
-                                if (pillTab) return pillTab;
-                            }
+                        var filledIcons = navCol.querySelectorAll('[data-icon$="-filled"]');
+                        for (var f = 0; f < filledIcons.length; f++) {
+                            var btnHost = filledIcons[f].closest('button, [role="button"], [role="tab"]');
+                            var fTab = classifyTabLabel(getNavButtonLabel(btnHost || filledIcons[f]));
+                            if (fTab) return fTab;
                         }
                     }
                     return window.__yvActiveTabHint || 'chats';
@@ -1425,7 +1627,6 @@ class BlobDownloaderBridge(
                 function resolveNestedSplitInsideSide(sideCol, activeTab, paneSide) {
                     clearSubRolesInside(sideCol);
                     if (!sideCol || !sideCol.children) return;
-                    // Walk up to 2 levels inside sideCol in case Chats + Calls/Status/Channels/Communities sit side-by-side in a nested flex-row
                     var containers = [sideCol];
                     for (var d = 0; d < sideCol.children.length; d++) {
                         containers.push(sideCol.children[d]);
@@ -1485,6 +1686,7 @@ class BlobDownloaderBridge(
                                 rootHtml.classList.remove('yv-mobile-fit');
                             }
                             rootHtml.removeAttribute('data-yv-pane');
+                            rootHtml.removeAttribute('data-yv-login');
                             if (window.$JS_INTERFACE_NAME) {
                                 window.$JS_INTERFACE_NAME.onChatLayoutChanged(!!document.querySelector('#main'), false);
                             }
@@ -1499,12 +1701,25 @@ class BlobDownloaderBridge(
                         var mainPane = document.querySelector('#main');
                         var navEl = findWorkspaceNavRail();
 
+                        // If neither #pane-side, #main, nor logged-in workspace nav exists, we are on QR / Phone Linking / Loading screen
+                        if (!paneSide && !mainPane && !navEl) {
+                            clearDynamicRoles();
+                            rootHtml.removeAttribute('data-yv-pane');
+                            rootHtml.setAttribute('data-yv-login', '1');
+                            if (window.$JS_INTERFACE_NAME) {
+                                window.$JS_INTERFACE_NAME.onChatLayoutChanged(false, false);
+                            }
+                            return;
+                        }
+
+                        rootHtml.removeAttribute('data-yv-login');
+
                         var shell = null;
+                        var contentHost = null;
                         var sideCol = null;
                         var mainCol = null;
                         var bestNav = null;
 
-                        // 1) Always prefer the outer workspace shell containing the primary nav header (so Calls/Status/Channels/Communities share the exact same shell as Chats)
                         var navResult = findWorkspaceShellFromNav(navEl);
                         if (navResult) {
                             shell = navResult.shell;
@@ -1532,26 +1747,41 @@ class BlobDownloaderBridge(
                         }
 
                         if (shell) {
-                            var children = shell.children;
                             if (!bestNav && navEl) {
                                 bestNav = findDirectChildContaining(shell, navEl);
                             }
+
+                            // Check if shell has a single content wrapper sibling next to bestNav that wraps both side and main
+                            var paneRoot = shell;
+                            if (bestNav) {
+                                var nonNavKids = [];
+                                for (var nk = 0; nk < shell.children.length; nk++) {
+                                    if (shell.children[nk] !== bestNav && !isElementHiddenByWhatsApp(shell.children[nk])) {
+                                        nonNavKids.push(shell.children[nk]);
+                                    }
+                                }
+                                if (nonNavKids.length === 1 && nonNavKids[0].children && nonNavKids[0].children.length >= 2) {
+                                    contentHost = nonNavKids[0];
+                                    paneRoot = contentHost;
+                                }
+                            }
+
                             if (!mainCol && mainPane) {
-                                mainCol = findDirectChildContaining(shell, mainPane);
+                                mainCol = findDirectChildContaining(paneRoot, mainPane);
                             }
                             if (!sideCol && paneSide) {
-                                sideCol = findDirectChildContaining(shell, paneSide);
+                                sideCol = findDirectChildContaining(paneRoot, paneSide);
                             }
                             if (sideCol && mainCol && sideCol === mainCol) {
                                 mainCol = null;
                             }
 
                             var activeTab = detectSelectedNavTab(bestNav || navEl);
-
+                            var paneKids = paneRoot.children;
                             var activeDrawers = [];
                             var fallbackSide = null;
-                            for (var s = 0; s < children.length; s++) {
-                                var sc = children[s];
+                            for (var s = 0; s < paneKids.length; s++) {
+                                var sc = paneKids[s];
                                 if (sc === bestNav || sc === mainCol) continue;
                                 if (isElementHiddenByWhatsApp(sc)) continue;
                                 if (!isIdleDesktopSplash(sc)) {
@@ -1569,16 +1799,13 @@ class BlobDownloaderBridge(
                                     for (var ad = activeDrawers.length - 1; ad >= 0; ad--) {
                                         var dEl = activeDrawers[ad];
                                         if (!paneSide || !dEl.contains(paneSide)) {
-                                            if (!isActiveDetailPanel(dEl) || activeDrawers.length === 1) {
+                                            if (!isConversationDetailPanel(dEl, paneSide) || activeDrawers.length === 1) {
                                                 nonPaneSideDrawer = dEl;
                                                 break;
                                             }
                                         }
                                     }
                                     if (nonPaneSideDrawer) {
-                                        if (!mainCol && activeDrawers.length >= 2 && isActiveDetailPanel(activeDrawers[activeDrawers.length - 1]) && activeDrawers[activeDrawers.length - 1] !== nonPaneSideDrawer) {
-                                            mainCol = activeDrawers[activeDrawers.length - 1];
-                                        }
                                         sideCol = nonPaneSideDrawer;
                                     } else {
                                         sideCol = (sideCol && !isElementHiddenByWhatsApp(sideCol)) ? sideCol : activeDrawers[0];
@@ -1588,16 +1815,14 @@ class BlobDownloaderBridge(
                                 sideCol = fallbackSide;
                             }
 
-                            if (!mainCol && activeDrawers.length >= 2) {
-                                for (var dc = activeDrawers.length - 1; dc >= 0; dc--) {
-                                    if (activeDrawers[dc] !== sideCol && isActiveDetailPanel(activeDrawers[dc])) {
-                                        mainCol = activeDrawers[dc];
-                                        break;
-                                    }
-                                }
+                            if (!mainCol && mainPane) {
+                                mainCol = findDirectChildContaining(paneRoot, mainPane);
+                                if (mainCol === sideCol) mainCol = null;
                             }
 
-                            resolveNestedSplitInsideSide(sideCol, activeTab, paneSide);
+                            if (sideCol) {
+                                resolveNestedSplitInsideSide(sideCol, activeTab, paneSide);
+                            }
                         }
 
                         var detailPresent = !!mainCol;
@@ -1611,14 +1836,31 @@ class BlobDownloaderBridge(
                                 clearDynamicRoles();
                                 shell.setAttribute('data-yv-shell', '1');
                             }
+                            if (bestNav) setRoleAttr(bestNav, 'nav');
+                            if (contentHost) setRoleAttr(contentHost, 'content');
                             if (sideCol) setRoleAttr(sideCol, 'side');
                             if (mainCol) setRoleAttr(mainCol, 'main');
 
-                            var shellKids = shell.children;
-                            for (var m = 0; m < shellKids.length; m++) {
-                                var child = shellKids[m];
-                                if (child === sideCol || child === mainCol) continue;
-                                setRoleAttr(child, child === bestNav ? 'nav' : 'splash');
+                            if (contentHost) {
+                                for (var ck = 0; ck < contentHost.children.length; ck++) {
+                                    var cChild = contentHost.children[ck];
+                                    if (cChild === sideCol || cChild === mainCol) continue;
+                                    if (mainCol && !isElementHiddenByWhatsApp(cChild) && !isIdleDesktopSplash(cChild)) {
+                                        setRoleAttr(cChild, 'drawer');
+                                    } else {
+                                        setRoleAttr(cChild, 'splash');
+                                    }
+                                }
+                            } else {
+                                for (var m = 0; m < shell.children.length; m++) {
+                                    var child = shell.children[m];
+                                    if (child === bestNav || child === sideCol || child === mainCol) continue;
+                                    if (mainCol && !isElementHiddenByWhatsApp(child) && !isIdleDesktopSplash(child)) {
+                                        setRoleAttr(child, 'drawer');
+                                    } else {
+                                        setRoleAttr(child, 'splash');
+                                    }
+                                }
                             }
 
                             if (sideCol) {
@@ -1630,7 +1872,6 @@ class BlobDownloaderBridge(
                                 rootHtml.setAttribute('data-yv-pane', desiredPane);
                             }
                         } else {
-                            // Still on QR login or "Loading your encrypted messages..." screen -> keep untouched
                             rootHtml.removeAttribute('data-yv-pane');
                         }
 
@@ -1713,7 +1954,26 @@ class BlobDownloaderBridge(
                     }
                 }, true);
 
+                window.__yvScheduleLayoutUpdate = scheduleLayoutUpdate;
+
                 window.__yvShowChatList = function() {
+                    var openModal = document.querySelector('[data-testid*="media-viewer" i], [data-animate-modal-popup="true"]');
+                    if (openModal) {
+                        var modalClose = openModal.querySelector('[data-icon="x"], [data-icon="close"], [data-icon*="back" i], [aria-label*="Close" i], [aria-label*="Back" i]');
+                        if (modalClose) {
+                            safeClickElement(modalClose.closest('button, [role="button"]') || modalClose);
+                            return;
+                        }
+                    }
+                    var openDrawer = document.querySelector('[data-yv-role="drawer"]');
+                    if (openDrawer) {
+                        var drawerClose = openDrawer.querySelector('[data-icon="x"], [data-icon="close"], [data-icon*="back" i], [aria-label*="Close" i], [aria-label*="Back" i]');
+                        if (drawerClose) {
+                            safeClickElement(drawerClose.closest('button, [role="button"]') || drawerClose);
+                            setTimeout(updateResponsiveLayout, 80);
+                            return;
+                        }
+                    }
                     window.__yvForceChatList = true;
                     updateResponsiveLayout();
                 };
@@ -1726,10 +1986,7 @@ class BlobDownloaderBridge(
 
                 window.addEventListener('resize', scheduleLayoutUpdate);
 
-                var observer = new MutationObserver(scheduleLayoutUpdate);
-                if (document.body) {
-                    observer.observe(document.body, { childList: true, subtree: true });
-                }
+                window.__yvEnsureBridgeObservers();
                 updateResponsiveLayout();
             })();
         """.trimIndent()

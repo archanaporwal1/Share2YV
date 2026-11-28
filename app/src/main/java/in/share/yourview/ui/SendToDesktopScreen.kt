@@ -401,7 +401,7 @@ private fun ConnectionStatusBanner(
                 IconButton(
                     onClick = onRefresh,
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .testTag("refresh_heartbeat_button")
                 ) {
                     Icon(
@@ -854,7 +854,7 @@ private fun TransferHistoryRowCard(
 
                 IconButton(
                     onClick = onDelete,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,

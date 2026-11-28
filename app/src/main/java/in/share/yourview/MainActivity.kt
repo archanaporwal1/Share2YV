@@ -3,7 +3,6 @@ package `in`.share.yourview
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -14,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,11 +53,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import `in`.share.yourview.ui.WhatsAppWebSessionPool
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -140,10 +143,8 @@ private fun Share2YVAppShell(
     val currentDestination = backStackEntry?.destination
     val context = LocalContext.current
 
-    val whatsAppSessionPool = remember(context) { WhatsAppWebSessionPool(context) }
-    DisposableEffect(whatsAppSessionPool) {
-        onDispose { whatsAppSessionPool.destroyAll() }
-    }
+    val whatsAppSessionPool = viewModel.whatsAppSessionPool
+    var hasVisitedWhatsApp by rememberSaveable { mutableStateOf(false) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -152,8 +153,16 @@ private fun Share2YVAppShell(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.checkForAppUpdate(userInitiated = false)
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    viewModel.retryPendingApkInstallIfPermitted()
+                    viewModel.checkForAppUpdate(userInitiated = false)
+                    whatsAppSessionPool.resumeActive()
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    whatsAppSessionPool.flushAllCookies()
+                }
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -178,6 +187,11 @@ private fun Share2YVAppShell(
     val isScannerOpen = currentDestination?.hasRoute<QrScannerRoute>() == true
     val onSendSelected = currentDestination?.hasRoute<SendToDesktopRoute>() == true
     val onWhatsAppSelected = currentDestination?.hasRoute<WhatsAppWebRoute>() == true
+    LaunchedEffect(onWhatsAppSelected) {
+        if (onWhatsAppSelected) {
+            hasVisitedWhatsApp = true
+        }
+    }
 
     fun navigateTopLevel(route: Any) {
         navController.navigate(route) {
@@ -313,49 +327,70 @@ private fun Share2YVAppShell(
                 VerticalDivider(color = YvBorder, thickness = 1.dp)
             }
 
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.background
-            ) {
-                NavHost(
-                    navController = navController,
-                    startDestination = SendToDesktopRoute
-                ) {
-                    composable<SendToDesktopRoute> {
-                        SendToDesktopScreen(
-                            uiState = uiState,
-                            onPinInputChanged = viewModel::onPinInputChanged,
-                            onPairPinClicked = viewModel::pairWithEnteredPin,
-                            onRecentPinClicked = viewModel::pairPin,
-                            onRefreshHeartbeat = viewModel::refreshHeartbeat,
-                            onCheckForUpdates = { viewModel.checkForAppUpdate(userInitiated = true) },
-                            onOpenQrScanner = { navController.navigate(QrScannerRoute) },
-                            onFilesPicked = viewModel::stagePickedUris,
-                            onSendClipboardText = viewModel::sendClipboardText,
-                            onToggleInstantShare = viewModel::setInstantShareEnabled,
-                            onRetryTransfer = viewModel::retryTransfer,
-                            onDeleteTransfer = viewModel::deleteTransferRecord,
-                            onClearCompleted = viewModel::clearCompletedTransfers
-                        )
-                    }
-
-                    composable<WhatsAppWebRoute> {
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (hasVisitedWhatsApp || onWhatsAppSelected) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(if (onWhatsAppSelected) 2f else 0f)
+                    ) {
                         WhatsAppWebWorkspaceScreen(
                             sessionPool = whatsAppSessionPool,
                             activePin = uiState.activePin,
                             stagedCaptureCount = uiState.whatsAppCapturedItems.size,
+                            isVisibleTab = onWhatsAppSelected,
                             onOpenCaptureBatchSheet = viewModel::openWhatsAppCaptureSheet,
                             onChatItemsScanned = viewModel::onWhatsAppChatItemsScanned,
                             onBlobCaptured = viewModel::onWhatsAppBlobCaptured,
                             onError = viewModel::showSnackbar
                         )
                     }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = SendToDesktopRoute,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(if (onWhatsAppSelected) 0f else 1f)
+                ) {
+                    composable<SendToDesktopRoute> {
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = MaterialTheme.colorScheme.background
+                        ) {
+                            SendToDesktopScreen(
+                                uiState = uiState,
+                                onPinInputChanged = viewModel::onPinInputChanged,
+                                onPairPinClicked = viewModel::pairWithEnteredPin,
+                                onRecentPinClicked = viewModel::pairPin,
+                                onRefreshHeartbeat = viewModel::refreshHeartbeat,
+                                onCheckForUpdates = { viewModel.checkForAppUpdate(userInitiated = true) },
+                                onOpenQrScanner = { navController.navigate(QrScannerRoute) },
+                                onFilesPicked = viewModel::stagePickedUris,
+                                onSendClipboardText = viewModel::sendClipboardText,
+                                onToggleInstantShare = viewModel::setInstantShareEnabled,
+                                onRetryTransfer = viewModel::retryTransfer,
+                                onDeleteTransfer = viewModel::deleteTransferRecord,
+                                onClearCompleted = viewModel::clearCompletedTransfers
+                            )
+                        }
+                    }
+
+                    composable<WhatsAppWebRoute> {
+                        Box(modifier = Modifier.fillMaxSize())
+                    }
 
                     composable<QrScannerRoute> {
-                        QrScannerScreen(
-                            onQrPayloadDetected = viewModel::pairFromQrPayload,
-                            onNavigateBack = { navController.popBackStack() }
-                        )
+                        Surface(
+                            modifier = Modifier.fillMaxSize(),
+                            color = MaterialTheme.colorScheme.background
+                        ) {
+                            QrScannerScreen(
+                                onQrPayloadDetected = viewModel::pairFromQrPayload,
+                                onNavigateBack = { navController.popBackStack() }
+                            )
+                        }
                     }
                 }
             }
@@ -421,13 +456,10 @@ private fun Share2YVAppShell(
     uiState.availableUpdate?.let { update ->
         UpdateAvailableDialog(
             updateInfo = update,
-            onUpdateNow = { apkUrl ->
-                runCatching {
-                    val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(apkUrl))
-                    context.startActivity(viewIntent)
-                }.onFailure {
-                    viewModel.showSnackbar("Unable to open update link.")
-                }
+            isDownloading = uiState.isDownloadingUpdate,
+            downloadProgress = uiState.updateDownloadProgress,
+            onUpdateNow = { info ->
+                viewModel.downloadAndInstallAppUpdate(info)
             },
             onDismiss = viewModel::dismissAppUpdateDialog
         )

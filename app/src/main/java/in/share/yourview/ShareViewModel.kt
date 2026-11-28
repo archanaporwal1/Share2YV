@@ -19,8 +19,11 @@ import `in`.share.yourview.network.AppUpdateInfo
 import `in`.share.yourview.network.DesktopHeartbeatResult
 import `in`.share.yourview.network.UpdateCheckResult
 import `in`.share.yourview.network.UpdateChecker
+import `in`.share.yourview.network.UpdateDownloadResult
+import `in`.share.yourview.network.UpdateInstaller
 import `in`.share.yourview.network.UpdateNotifier
 import `in`.share.yourview.network.UploadRepository
+import `in`.share.yourview.ui.WhatsAppWebSessionPool
 import `in`.share.yourview.webview.ChatSelectableItem
 import `in`.share.yourview.webview.WhatsAppBlobCapture
 import `in`.share.yourview.worker.UpdateCheckWorker
@@ -68,6 +71,8 @@ data class ShareUiState(
     val isStagingFiles: Boolean = false,
     val isBundlingZip: Boolean = false,
     val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val updateDownloadProgress: Float? = null,
     val availableUpdate: AppUpdateInfo? = null,
     val snackbarMessage: String? = null
 )
@@ -86,6 +91,9 @@ private data class LocalTransientState(
     val isStagingFiles: Boolean = false,
     val isBundlingZip: Boolean = false,
     val isCheckingUpdate: Boolean = false,
+    val isDownloadingUpdate: Boolean = false,
+    val updateDownloadProgress: Float? = null,
+    val pendingApkInstallPath: String? = null,
     val availableUpdate: AppUpdateInfo? = null,
     val snackbarMessage: String? = null
 )
@@ -96,6 +104,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
     private val transferDao = AppDatabase.getInstance(application).transferDao()
     private val uploadRepository = UploadRepository(application)
     private val updateChecker = UpdateChecker()
+    val whatsAppSessionPool = WhatsAppWebSessionPool(application)
 
     private val transientState = MutableStateFlow(LocalTransientState())
     private var lastAutoUpdateCheckMs: Long = 0L
@@ -127,6 +136,8 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
             isStagingFiles = local.isStagingFiles,
             isBundlingZip = local.isBundlingZip,
             isCheckingUpdate = local.isCheckingUpdate,
+            isDownloadingUpdate = local.isDownloadingUpdate,
+            updateDownloadProgress = local.updateDownloadProgress,
             availableUpdate = local.availableUpdate,
             snackbarMessage = local.snackbarMessage
         )
@@ -153,6 +164,9 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
             )
         ) {
             transientState.update { it.copy(availableUpdate = update) }
+            if (intent?.getBooleanExtra(UpdateNotifier.EXTRA_AUTO_START_UPDATE, false) == true) {
+                downloadAndInstallAppUpdate(update)
+            }
         }
     }
 
@@ -161,7 +175,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         if (!userInitiated && now - lastAutoUpdateCheckMs < AUTO_UPDATE_COOLDOWN_MS) {
             return
         }
-        if (transientState.value.isCheckingUpdate) return
+        if (transientState.value.isCheckingUpdate || transientState.value.isDownloadingUpdate) return
         lastAutoUpdateCheckMs = now
 
         viewModelScope.launch {
@@ -205,8 +219,80 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun downloadAndInstallAppUpdate(update: AppUpdateInfo) {
+        if (transientState.value.isDownloadingUpdate) return
+        val appContext = getApplication<Application>()
+        viewModelScope.launch {
+            transientState.update {
+                it.copy(
+                    isDownloadingUpdate = true,
+                    updateDownloadProgress = 0f,
+                    pendingApkInstallPath = null
+                )
+            }
+            when (
+                val result = UpdateInstaller.downloadUpdateApk(
+                    context = appContext,
+                    apkUrl = update.apkUrl,
+                    versionName = update.versionName,
+                    onProgress = { progress ->
+                        transientState.update { it.copy(updateDownloadProgress = progress) }
+                    }
+                )
+            ) {
+                is UpdateDownloadResult.Downloaded -> {
+                    transientState.update {
+                        it.copy(
+                            isDownloadingUpdate = false,
+                            updateDownloadProgress = null
+                        )
+                    }
+                    val launched = UpdateInstaller.launchApkInstaller(appContext, result.apkFile)
+                    if (!launched) {
+                        transientState.update {
+                            it.copy(
+                                pendingApkInstallPath = result.apkFile.absolutePath,
+                                snackbarMessage = "Enable 'Allow from this source' to install Share2YV update."
+                            )
+                        }
+                    }
+                }
+                is UpdateDownloadResult.Failed -> {
+                    transientState.update {
+                        it.copy(
+                            isDownloadingUpdate = false,
+                            updateDownloadProgress = null,
+                            snackbarMessage = result.reason
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun retryPendingApkInstallIfPermitted() {
+        val path = transientState.value.pendingApkInstallPath ?: return
+        val appContext = getApplication<Application>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            !appContext.packageManager.canRequestPackageInstalls()
+        ) {
+            return
+        }
+        val apkFile = File(path)
+        transientState.update { it.copy(pendingApkInstallPath = null) }
+        if (apkFile.exists()) {
+            UpdateInstaller.launchApkInstaller(appContext, apkFile)
+        }
+    }
+
     fun dismissAppUpdateDialog() {
-        transientState.update { it.copy(availableUpdate = null) }
+        if (transientState.value.isDownloadingUpdate) return
+        transientState.update { it.copy(availableUpdate = null, updateDownloadProgress = null) }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        whatsAppSessionPool.destroyAll()
     }
 
     private fun observePendingShareQueue() {

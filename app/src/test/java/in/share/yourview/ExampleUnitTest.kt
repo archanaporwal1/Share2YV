@@ -87,4 +87,20 @@ class ExampleUnitTest {
         val sameResult = UpdateChecker.parseManifestJson(newerManifest, currentCode = 4, currentName = "1.1.2")
         assertTrue(sameResult is UpdateCheckResult.UpToDate)
     }
+
+    @Test
+    fun `blobDownloaderBridge script includes observer reattach, login visibility keepalive, and safe escaping`() {
+        val js = `in`.share.yourview.webview.BlobDownloaderBridge.BRIDGE_JS_SCRIPT
+        assertTrue(js.contains("__yvEnsureBridgeObservers"))
+        assertTrue(js.contains("isLoggedInWorkspacePresent"))
+        assertTrue(js.contains("data-yv-role"))
+        assertTrue(js.contains("window.__yvShowChatList"))
+
+        val escapedCall = `in`.share.yourview.webview.BlobDownloaderBridge.buildBridgeCallForUrl(
+            "blob:https://web.whatsapp.com/123",
+            "report 'final'.pdf",
+            "application/pdf"
+        )
+        assertTrue(escapedCall.contains("report \\'final\\'.pdf"))
+    }
 }

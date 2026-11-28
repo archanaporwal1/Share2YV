@@ -993,11 +993,16 @@ class BlobDownloaderBridge(
                             z-index: 1 !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] > div,
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] header {
-                            width: 100% !important;
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] header,
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="subactive"] {
+                            flex: 1 1 100% !important;
+                            width: 100vw !important;
                             min-width: 0 !important;
                             max-width: 100vw !important;
                             box-sizing: border-box !important;
+                            overflow-x: hidden !important;
+                            visibility: visible !important;
+                            pointer-events: auto !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] {
                             order: 2 !important;
@@ -1165,7 +1170,8 @@ class BlobDownloaderBridge(
                         html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-role="nav"],
                         html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-role="splash"],
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="main"],
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="splash"] {
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="splash"],
+                        html.yv-mobile-fit [data-yv-role="subhidden"] {
                             position: fixed !important;
                             left: -200vw !important;
                             top: 0 !important;
@@ -1215,27 +1221,80 @@ class BlobDownloaderBridge(
                     return null;
                 }
 
-                function findHorizontalShellFromSide(paneSide) {
+                function findWorkspaceNavRail() {
+                    var bestEl = null;
+                    var bestScore = 0;
+                    var candidates = document.querySelectorAll('#app header, #app nav, #app [role="navigation"], header, nav');
+                    for (var i = 0; i < candidates.length; i++) {
+                        var el = candidates[i];
+                        if (el.closest && (el.closest('#main') || el.closest('#pane-side'))) continue;
+                        var btns = el.querySelectorAll('button, [role="button"], [role="tab"]');
+                        if (btns.length < 4) continue;
+                        var score = (el.tagName === 'HEADER' ? 100 : 40) + btns.length;
+                        for (var b = 0; b < btns.length; b++) {
+                            var lbl = ((btns[b].getAttribute('aria-label') || '') + ' ' + (btns[b].getAttribute('title') || '')).toLowerCase();
+                            if (/chat|call|status|update|channel|communit|meta/i.test(lbl)) {
+                                score += 25;
+                            }
+                        }
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestEl = el;
+                        }
+                    }
+                    return bestEl;
+                }
+
+                function findWorkspaceShellFromNav(navEl) {
+                    if (!navEl) return null;
+                    var curr = navEl;
+                    var best = null;
+                    while (curr && curr.parentElement && curr.parentElement !== document.body && curr.parentElement !== document.documentElement) {
+                        var parent = curr.parentElement;
+                        if (parent.children.length >= 2) {
+                            var hasContentSibling = false;
+                            for (var i = 0; i < parent.children.length; i++) {
+                                var sib = parent.children[i];
+                                if (sib === curr) continue;
+                                var r = sib.getBoundingClientRect();
+                                var hasContent = !!(sib.querySelector && sib.querySelector('#pane-side, #main, input, [role="row"], [role="listitem"], [role="textbox"], header'));
+                                if ((r.height >= Math.max(200, window.innerHeight * 0.35) && r.width > 40) || hasContent) {
+                                    hasContentSibling = true;
+                                    break;
+                                }
+                            }
+                            if (hasContentSibling) {
+                                best = { shell: parent, navCol: curr };
+                                if (parent.classList.contains('two') || parent.children.length >= 3) {
+                                    return best;
+                                }
+                                // Keep climbing one level if parent is just wrapping nav + inner split or verify horizontal split
+                                var st = window.getComputedStyle(parent);
+                                if (st.display === 'flex' || st.display === 'inline-flex' || st.display === 'grid' || st.display === 'inline-grid') {
+                                    return best;
+                                }
+                            }
+                        }
+                        curr = parent;
+                    }
+                    return best;
+                }
+
+                function findHorizontalShellFromSide(paneSide, navEl) {
                     var curr = paneSide;
                     while (curr && curr.parentElement && curr.parentElement !== document.body && curr.parentElement !== document.documentElement) {
                         var parent = curr.parentElement;
+                        if (navEl && !parent.contains(navEl)) {
+                            curr = parent;
+                            continue;
+                        }
                         if (parent.children.length >= 2) {
                             var style = window.getComputedStyle(parent);
                             var isHorizFlex = (style.display === 'flex' || style.display === 'inline-flex') &&
                                 (style.flexDirection === 'row' || style.flexDirection === 'row-reverse');
                             var isGrid = style.display === 'grid' || style.display === 'inline-grid';
-                            if (isHorizFlex || isGrid) {
+                            if (isHorizFlex || isGrid || parent.classList.contains('two')) {
                                 return { shell: parent, sideCol: curr };
-                            }
-                            var currRect = curr.getBoundingClientRect();
-                            for (var i = 0; i < parent.children.length; i++) {
-                                var sib = parent.children[i];
-                                if (sib === curr) continue;
-                                var sibRect = sib.getBoundingClientRect();
-                                if (sibRect.width > 24 && currRect.width > 24 &&
-                                    (sibRect.right <= currRect.left + 12 || currRect.right <= sibRect.left + 12)) {
-                                    return { shell: parent, sideCol: curr };
-                                }
                             }
                         }
                         curr = parent;
@@ -1272,38 +1331,12 @@ class BlobDownloaderBridge(
                     }
                 }
 
-                function findWorkspaceShellViaNavHeader() {
-                    var headers = document.querySelectorAll('#app header, header');
-                    var bestNav = null;
-                    var bestShell = null;
-                    var bestScore = 0;
-                    for (var i = 0; i < headers.length; i++) {
-                        var hdr = headers[i];
-                        if (hdr.closest && (hdr.closest('#main') || hdr.closest('#pane-side'))) continue;
-                        var btnCount = hdr.querySelectorAll('button, [role="button"], [role="tab"]').length;
-                        if (btnCount < 4) continue;
-                        var curr = hdr;
-                        while (curr && curr.parentElement && curr.parentElement !== document.body && curr.parentElement !== document.documentElement) {
-                            var parent = curr.parentElement;
-                            if (parent.children.length >= 2) {
-                                var style = window.getComputedStyle(parent);
-                                var isFlexOrGrid = style.display === 'flex' || style.display === 'inline-flex' ||
-                                    style.display === 'grid' || style.display === 'inline-grid' ||
-                                    parent.classList.contains('two');
-                                if (isFlexOrGrid) {
-                                    var score = btnCount + (parent.classList.contains('two') ? 50 : 0);
-                                    if (score > bestScore) {
-                                        bestScore = score;
-                                        bestNav = curr;
-                                        bestShell = parent;
-                                    }
-                                    break;
-                                }
-                            }
-                            curr = parent;
-                        }
+                function clearSubRolesInside(container) {
+                    if (!container) return;
+                    var subs = container.querySelectorAll('[data-yv-role="subactive"], [data-yv-role="subhidden"]');
+                    for (var i = 0; i < subs.length; i++) {
+                        subs[i].removeAttribute('data-yv-role');
                     }
-                    return bestShell ? { shell: bestShell, nav: bestNav } : null;
                 }
 
                 function isElementHiddenByWhatsApp(el) {
@@ -1336,6 +1369,110 @@ class BlobDownloaderBridge(
                     return hasHeader && hasFeedOrBody;
                 }
 
+                function getNavButtonLabel(btn) {
+                    if (!btn) return '';
+                    var parts = [
+                        btn.getAttribute('aria-label') || '',
+                        btn.getAttribute('title') || '',
+                        btn.getAttribute('data-testid') || '',
+                        btn.getAttribute('data-tab') || ''
+                    ];
+                    if (btn.querySelectorAll) {
+                        var icons = btn.querySelectorAll('[data-icon], [aria-label], [title]');
+                        for (var i = 0; i < icons.length; i++) {
+                            parts.push(icons[i].getAttribute('data-icon') || '');
+                            parts.push(icons[i].getAttribute('aria-label') || '');
+                            parts.push(icons[i].getAttribute('title') || '');
+                        }
+                    }
+                    return parts.join(' ').toLowerCase();
+                }
+
+                function classifyTabLabel(lbl) {
+                    if (!lbl) return '';
+                    if (/call/i.test(lbl)) return 'calls';
+                    if (/status|update/i.test(lbl)) return 'status';
+                    if (/channel|newsletter/i.test(lbl)) return 'channels';
+                    if (/communit/i.test(lbl)) return 'communities';
+                    if (/meta/i.test(lbl)) return 'meta';
+                    if (/chat/i.test(lbl)) return 'chats';
+                    if (/setting/i.test(lbl)) return 'settings';
+                    if (/profile|account/i.test(lbl)) return 'profile';
+                    if (/media|gallery|archived/i.test(lbl)) return 'media';
+                    return '';
+                }
+
+                function detectSelectedNavTab(navCol) {
+                    if (navCol && navCol.querySelectorAll) {
+                        var activeBtns = navCol.querySelectorAll('[aria-selected="true"], [aria-pressed="true"], [aria-current], [data-active="true"]');
+                        for (var i = 0; i < activeBtns.length; i++) {
+                            var tab = classifyTabLabel(getNavButtonLabel(activeBtns[i]));
+                            if (tab) return tab;
+                        }
+                        // Fallback: check pill background color on nav buttons (e.g. active Calls/Status button)
+                        var allBtns = navCol.querySelectorAll('button, [role="button"], [role="tab"]');
+                        for (var j = 0; j < allBtns.length; j++) {
+                            var st = window.getComputedStyle(allBtns[j]);
+                            if (st.backgroundColor && st.backgroundColor !== 'rgba(0, 0, 0, 0)' && st.backgroundColor !== 'transparent') {
+                                var pillTab = classifyTabLabel(getNavButtonLabel(allBtns[j]));
+                                if (pillTab) return pillTab;
+                            }
+                        }
+                    }
+                    return window.__yvActiveTabHint || 'chats';
+                }
+
+                function resolveNestedSplitInsideSide(sideCol, activeTab, paneSide) {
+                    clearSubRolesInside(sideCol);
+                    if (!sideCol || !sideCol.children) return;
+                    // Walk up to 2 levels inside sideCol in case Chats + Calls/Status/Channels/Communities sit side-by-side in a nested flex-row
+                    var containers = [sideCol];
+                    for (var d = 0; d < sideCol.children.length; d++) {
+                        containers.push(sideCol.children[d]);
+                    }
+                    for (var ci = 0; ci < containers.length; ci++) {
+                        var box = containers[ci];
+                        if (!box || !box.children || box.children.length < 2) continue;
+                        var st = window.getComputedStyle(box);
+                        var isRow = (st.display === 'flex' || st.display === 'inline-flex') && (st.flexDirection === 'row' || st.flexDirection === 'row-reverse');
+                        var isGrid = st.display === 'grid' || st.display === 'inline-grid';
+                        if (!isRow && !isGrid) continue;
+
+                        var tallKids = [];
+                        for (var k = 0; k < box.children.length; k++) {
+                            var ch = box.children[k];
+                            if (isElementHiddenByWhatsApp(ch)) continue;
+                            var kr = ch.getBoundingClientRect();
+                            if (kr.height >= Math.max(180, window.innerHeight * 0.35) && kr.width > 40) {
+                                tallKids.push(ch);
+                            }
+                        }
+                        if (tallKids.length < 2) continue;
+
+                        var chosen = null;
+                        if (activeTab === 'chats' && paneSide) {
+                            for (var a = 0; a < tallKids.length; a++) {
+                                if (tallKids[a] === paneSide || tallKids[a].contains(paneSide)) {
+                                    chosen = tallKids[a];
+                                    break;
+                                }
+                            }
+                        } else if (activeTab !== 'chats') {
+                            for (var b = tallKids.length - 1; b >= 0; b--) {
+                                if ((!paneSide || !tallKids[b].contains(paneSide)) && !isIdleDesktopSplash(tallKids[b])) {
+                                    chosen = tallKids[b];
+                                    break;
+                                }
+                            }
+                        }
+                        if (!chosen) chosen = tallKids[tallKids.length - 1];
+                        for (var m = 0; m < tallKids.length; m++) {
+                            setRoleAttr(tallKids[m], tallKids[m] === chosen ? 'subactive' : 'subhidden');
+                        }
+                        return;
+                    }
+                }
+
                 function updateResponsiveLayout() {
                     try {
                         ensureViewportMeta(window.__yvAutoFit);
@@ -1360,20 +1497,27 @@ class BlobDownloaderBridge(
 
                         var paneSide = document.querySelector('#pane-side');
                         var mainPane = document.querySelector('#main');
+                        var navEl = findWorkspaceNavRail();
 
                         var shell = null;
                         var sideCol = null;
                         var mainCol = null;
                         var bestNav = null;
 
-                        if (paneSide && mainPane) {
-                            shell = findLowestCommonAncestor(paneSide, mainPane);
-                            if (shell) {
+                        // 1) Always prefer the outer workspace shell containing the primary nav header (so Calls/Status/Channels/Communities share the exact same shell as Chats)
+                        var navResult = findWorkspaceShellFromNav(navEl);
+                        if (navResult) {
+                            shell = navResult.shell;
+                            bestNav = navResult.navCol;
+                        } else if (paneSide && mainPane) {
+                            var lca = findLowestCommonAncestor(paneSide, mainPane);
+                            if (lca) {
+                                shell = lca;
                                 sideCol = findDirectChildContaining(shell, paneSide);
                                 mainCol = findDirectChildContaining(shell, mainPane);
                             }
                         } else if (paneSide) {
-                            var found = findHorizontalShellFromSide(paneSide);
+                            var found = findHorizontalShellFromSide(paneSide, navEl);
                             if (found) {
                                 shell = found.shell;
                                 sideCol = found.sideCol;
@@ -1384,38 +1528,26 @@ class BlobDownloaderBridge(
                             var existingShell = document.querySelector('[data-yv-shell="1"]');
                             if (existingShell && document.body.contains(existingShell)) {
                                 shell = existingShell;
-                            } else {
-                                var viaNav = findWorkspaceShellViaNavHeader();
-                                if (viaNav) {
-                                    shell = viaNav.shell;
-                                    bestNav = viaNav.nav;
-                                }
                             }
                         }
 
                         if (shell) {
                             var children = shell.children;
+                            if (!bestNav && navEl) {
+                                bestNav = findDirectChildContaining(shell, navEl);
+                            }
                             if (!mainCol && mainPane) {
                                 mainCol = findDirectChildContaining(shell, mainPane);
                             }
-
-                            if (!bestNav) {
-                                var bestNavScore = 0;
-                                for (var k = 0; k < children.length; k++) {
-                                    var cand = children[k];
-                                    if (cand === mainCol) continue;
-                                    if (cand.querySelector && (cand.querySelector('#main') || cand.querySelector('#pane-side'))) continue;
-                                    var btnCount = cand.querySelectorAll ? cand.querySelectorAll('button, [role="button"], [role="tab"]').length : 0;
-                                    var hasHeader = cand.tagName === 'HEADER' || (cand.querySelector && !!cand.querySelector('header'));
-                                    var score = (cand.tagName === 'HEADER' ? 100 : (hasHeader ? 50 : 0)) + btnCount;
-                                    if ((hasHeader || btnCount >= 4) && score > bestNavScore) {
-                                        bestNav = cand;
-                                        bestNavScore = score;
-                                    }
-                                }
+                            if (!sideCol && paneSide) {
+                                sideCol = findDirectChildContaining(shell, paneSide);
+                            }
+                            if (sideCol && mainCol && sideCol === mainCol) {
+                                mainCol = null;
                             }
 
-                            // Re-evaluate sideCol: handle Calls / Status / Channels / Communities even when #pane-side is unmounted OR hidden behind a sibling drawer
+                            var activeTab = detectSelectedNavTab(bestNav || navEl);
+
                             var activeDrawers = [];
                             var fallbackSide = null;
                             for (var s = 0; s < children.length; s++) {
@@ -1430,32 +1562,32 @@ class BlobDownloaderBridge(
                             }
 
                             if (activeDrawers.length > 0) {
-                                // Prefer a newly mounted non-#pane-side visible drawer if #pane-side is inactive or covered, else first visible active column
-                                var nonPaneSideDrawer = null;
-                                for (var ad = activeDrawers.length - 1; ad >= 0; ad--) {
-                                    var dEl = activeDrawers[ad];
-                                    if (!paneSide || !dEl.contains(paneSide)) {
-                                        if (!isActiveDetailPanel(dEl) || activeDrawers.length === 1) {
-                                            nonPaneSideDrawer = dEl;
-                                            break;
+                                if (activeTab === 'chats' && sideCol && !isElementHiddenByWhatsApp(sideCol)) {
+                                    // Keep #pane-side column as sideCol when Chats tab is active
+                                } else {
+                                    var nonPaneSideDrawer = null;
+                                    for (var ad = activeDrawers.length - 1; ad >= 0; ad--) {
+                                        var dEl = activeDrawers[ad];
+                                        if (!paneSide || !dEl.contains(paneSide)) {
+                                            if (!isActiveDetailPanel(dEl) || activeDrawers.length === 1) {
+                                                nonPaneSideDrawer = dEl;
+                                                break;
+                                            }
                                         }
                                     }
-                                }
-                                if (nonPaneSideDrawer && (!sideCol || isElementHiddenByWhatsApp(sideCol) || activeDrawers.length > 1)) {
-                                    if (!mainCol && activeDrawers.length >= 2 && isActiveDetailPanel(activeDrawers[activeDrawers.length - 1])) {
-                                        mainCol = activeDrawers[activeDrawers.length - 1];
-                                        sideCol = activeDrawers[0];
-                                    } else {
+                                    if (nonPaneSideDrawer) {
+                                        if (!mainCol && activeDrawers.length >= 2 && isActiveDetailPanel(activeDrawers[activeDrawers.length - 1]) && activeDrawers[activeDrawers.length - 1] !== nonPaneSideDrawer) {
+                                            mainCol = activeDrawers[activeDrawers.length - 1];
+                                        }
                                         sideCol = nonPaneSideDrawer;
+                                    } else {
+                                        sideCol = (sideCol && !isElementHiddenByWhatsApp(sideCol)) ? sideCol : activeDrawers[0];
                                     }
-                                } else {
-                                    sideCol = sideCol && !isElementHiddenByWhatsApp(sideCol) ? sideCol : activeDrawers[0];
                                 }
                             } else if (!sideCol) {
                                 sideCol = fallbackSide;
                             }
 
-                            // Also detect if a secondary non-#main Channel/Community detail panel opened alongside sideCol
                             if (!mainCol && activeDrawers.length >= 2) {
                                 for (var dc = activeDrawers.length - 1; dc >= 0; dc--) {
                                     if (activeDrawers[dc] !== sideCol && isActiveDetailPanel(activeDrawers[dc])) {
@@ -1464,6 +1596,8 @@ class BlobDownloaderBridge(
                                     }
                                 }
                             }
+
+                            resolveNestedSplitInsideSide(sideCol, activeTab, paneSide);
                         }
 
                         var detailPresent = !!mainCol;
@@ -1511,17 +1645,32 @@ class BlobDownloaderBridge(
                     window.__yvLayoutTimer = setTimeout(function() {
                         window.__yvLayoutTimer = null;
                         updateResponsiveLayout();
-                    }, 120);
+                    }, 100);
                 }
 
                 document.addEventListener('click', function(ev) {
                     if (!ev.target || !ev.target.closest) return;
+                    var navTarget = ev.target.closest('[data-yv-role="nav"], header');
+                    if (navTarget && !ev.target.closest('#main') && !ev.target.closest('#pane-side')) {
+                        var btn = ev.target.closest('button, [role="button"], [role="tab"]');
+                        if (btn) {
+                            var tab = classifyTabLabel(getNavButtonLabel(btn));
+                            if (tab) {
+                                window.__yvActiveTabHint = tab;
+                                window.__yvForceChatList = (tab !== 'meta');
+                            }
+                        }
+                        setTimeout(updateResponsiveLayout, 40);
+                        setTimeout(updateResponsiveLayout, 160);
+                        setTimeout(updateResponsiveLayout, 400);
+                        return;
+                    }
                     if (ev.target.closest('#pane-side') || ev.target.closest('[data-yv-role="side"]')) {
-                        window.__yvForceChatList = false;
-                        setTimeout(updateResponsiveLayout, 80);
-                        setTimeout(updateResponsiveLayout, 280);
-                    } else if (ev.target.closest('[data-yv-role="nav"]') || ev.target.closest('header')) {
-                        setTimeout(updateResponsiveLayout, 60);
+                        var rowHit = ev.target.closest('[role="row"], [role="listitem"], [data-testid*="cell-frame" i], [data-id]');
+                        if (rowHit || !document.querySelector('#main')) {
+                            window.__yvForceChatList = false;
+                        }
+                        setTimeout(updateResponsiveLayout, 70);
                         setTimeout(updateResponsiveLayout, 260);
                     }
                 }, true);

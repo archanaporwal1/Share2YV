@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -70,6 +71,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import `in`.share.yourview.BuildConfig
 import `in`.share.yourview.ConnectionState
 import `in`.share.yourview.R
 import `in`.share.yourview.ShareUiState
@@ -103,6 +105,7 @@ fun SendToDesktopScreen(
     onPairPinClicked: () -> Unit,
     onRecentPinClicked: (String) -> Unit,
     onRefreshHeartbeat: () -> Unit,
+    onCheckForUpdates: () -> Unit,
     onOpenQrScanner: () -> Unit,
     onFilesPicked: (List<android.net.Uri>) -> Unit,
     onSendClipboardText: (String?) -> Unit,
@@ -168,8 +171,49 @@ fun SendToDesktopScreen(
                             Text(
                                 text = stringResource(R.string.brand_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = YvMuted
+                                color = YvMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                        }
+                        Surface(
+                            onClick = onCheckForUpdates,
+                            enabled = !uiState.isCheckingUpdate,
+                            shape = RoundedCornerShape(8.dp),
+                            color = YvSurface,
+                            border = BorderStroke(1.dp, YvBorder),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("check_updates_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (uiState.isCheckingUpdate) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(16.dp),
+                                        strokeWidth = 2.dp,
+                                        color = YvPrimary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.SystemUpdateAlt,
+                                        contentDescription = stringResource(R.string.update_check_btn_desc),
+                                        tint = YvPrimaryDark,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Text(
+                                    text = "v${BuildConfig.VERSION_NAME}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFamily = JetBrainsMonoFontFamily,
+                                        fontWeight = FontWeight.SemiBold
+                                    ),
+                                    color = YvInk
+                                )
+                            }
                         }
                     }
 

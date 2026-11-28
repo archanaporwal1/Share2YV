@@ -17,10 +17,13 @@ import `in`.share.yourview.data.TransferRecordEntity
 import `in`.share.yourview.data.TransferStatus
 import `in`.share.yourview.network.AppUpdateInfo
 import `in`.share.yourview.network.DesktopHeartbeatResult
+import `in`.share.yourview.network.UpdateCheckResult
 import `in`.share.yourview.network.UpdateChecker
+import `in`.share.yourview.network.UpdateNotifier
 import `in`.share.yourview.network.UploadRepository
 import `in`.share.yourview.webview.ChatSelectableItem
 import `in`.share.yourview.webview.WhatsAppBlobCapture
+import `in`.share.yourview.worker.UpdateCheckWorker
 import `in`.share.yourview.worker.UploadWorker
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -64,6 +67,7 @@ data class ShareUiState(
     val showWhatsAppCaptureSheet: Boolean = false,
     val isStagingFiles: Boolean = false,
     val isBundlingZip: Boolean = false,
+    val isCheckingUpdate: Boolean = false,
     val availableUpdate: AppUpdateInfo? = null,
     val snackbarMessage: String? = null
 )
@@ -81,6 +85,7 @@ private data class LocalTransientState(
     val showWhatsAppCaptureSheet: Boolean = false,
     val isStagingFiles: Boolean = false,
     val isBundlingZip: Boolean = false,
+    val isCheckingUpdate: Boolean = false,
     val availableUpdate: AppUpdateInfo? = null,
     val snackbarMessage: String? = null
 )
@@ -93,6 +98,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
     private val updateChecker = UpdateChecker()
 
     private val transientState = MutableStateFlow(LocalTransientState())
+    private var lastAutoUpdateCheckMs: Long = 0L
     private var pendingZipExpectedCount: Int = 0
     private val pendingZipCaptures = mutableListOf<WhatsAppBlobCapture>()
     private var pendingZipFlushJob: Job? = null
@@ -120,6 +126,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
             showWhatsAppCaptureSheet = local.showWhatsAppCaptureSheet,
             isStagingFiles = local.isStagingFiles,
             isBundlingZip = local.isBundlingZip,
+            isCheckingUpdate = local.isCheckingUpdate,
             availableUpdate = local.availableUpdate,
             snackbarMessage = local.snackbarMessage
         )
@@ -132,14 +139,68 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
     init {
         startHeartbeatMonitor()
         observePendingShareQueue()
-        checkForAppUpdate()
+        UpdateCheckWorker.schedulePeriodic(application)
+        checkForAppUpdate(userInitiated = false)
     }
 
-    fun checkForAppUpdate() {
+    fun handleUpdateNotificationIntent(intent: Intent?) {
+        val update = UpdateNotifier.extractUpdateFromIntent(intent) ?: return
+        if (UpdateChecker.isNewerVersion(
+                remoteCode = update.versionCode,
+                remoteName = update.versionName,
+                currentCode = BuildConfig.VERSION_CODE,
+                currentName = BuildConfig.VERSION_NAME
+            )
+        ) {
+            transientState.update { it.copy(availableUpdate = update) }
+        }
+    }
+
+    fun checkForAppUpdate(userInitiated: Boolean = false) {
+        val now = System.currentTimeMillis()
+        if (!userInitiated && now - lastAutoUpdateCheckMs < AUTO_UPDATE_COOLDOWN_MS) {
+            return
+        }
+        if (transientState.value.isCheckingUpdate) return
+        lastAutoUpdateCheckMs = now
+
         viewModelScope.launch {
-            val update = updateChecker.checkForUpdate()
-            if (update != null) {
-                transientState.update { it.copy(availableUpdate = update) }
+            transientState.update { it.copy(isCheckingUpdate = true) }
+            val result = updateChecker.checkForUpdateResult(preferFresh = userInitiated)
+            when (result) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    UpdateNotifier.notifyIfNewUpdate(
+                        context = getApplication(),
+                        update = result.info,
+                        forceNotify = userInitiated
+                    )
+                    transientState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            availableUpdate = result.info
+                        )
+                    }
+                }
+                is UpdateCheckResult.UpToDate -> {
+                    transientState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            snackbarMessage = if (userInitiated) {
+                                "Share2YV v${BuildConfig.VERSION_NAME} is up to date."
+                            } else {
+                                it.snackbarMessage
+                            }
+                        )
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    transientState.update {
+                        it.copy(
+                            isCheckingUpdate = false,
+                            snackbarMessage = if (userInitiated) result.reason else it.snackbarMessage
+                        )
+                    }
+                }
             }
         }
     }
@@ -682,5 +743,6 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
 
     private companion object {
         const val HEARTBEAT_INTERVAL_MS = 12_000L
+        const val AUTO_UPDATE_COOLDOWN_MS = 30_000L
     }
 }

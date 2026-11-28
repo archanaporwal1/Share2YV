@@ -88,7 +88,8 @@ jobs:
             exit 1
           fi
           gradle assembleRelease --no-daemon \
-            -PUPDATE_MANIFEST_URL="https://github.com/${{ github.repository }}/releases/latest/download/version.json"
+            -PUPDATE_MANIFEST_URL="https://github.com/${{ github.repository }}/releases/latest/download/version.json" \
+            -PGITHUB_REPO="${{ github.repository }}"
 
       - name: Stage Signed APK Artifacts
         id: stage

@@ -24,6 +24,9 @@ android {
       ?: "https://yourview.in/share/share2yv-version.json"
     buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
 
+    val githubRepository = project.findProperty("GITHUB_REPO")?.toString().orEmpty()
+    buildConfigField("String", "GITHUB_REPOSITORY", "\"$githubRepository\"")
+
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
 

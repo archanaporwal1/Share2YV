@@ -64,6 +64,9 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -105,6 +108,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        shareViewModel.handleUpdateNotificationIntent(intent)
 
         setContent {
             val windowSize = calculateWindowSizeClass(this)
@@ -115,6 +119,12 @@ class MainActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        shareViewModel.handleUpdateNotificationIntent(intent)
     }
 }
 
@@ -139,9 +149,19 @@ private fun Share2YVAppShell(
         contract = ActivityResultContracts.RequestPermission()
     ) { }
 
-    LaunchedEffect(uiState.transferHistory.size, uiState.availableUpdate) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.checkForAppUpdate(userInitiated = false)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(Unit) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            (uiState.transferHistory.isNotEmpty() || uiState.availableUpdate != null) &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
         ) {
@@ -308,6 +328,7 @@ private fun Share2YVAppShell(
                             onPairPinClicked = viewModel::pairWithEnteredPin,
                             onRecentPinClicked = viewModel::pairPin,
                             onRefreshHeartbeat = viewModel::refreshHeartbeat,
+                            onCheckForUpdates = { viewModel.checkForAppUpdate(userInitiated = true) },
                             onOpenQrScanner = { navController.navigate(QrScannerRoute) },
                             onFilesPicked = viewModel::stagePickedUris,
                             onSendClipboardText = viewModel::sendClipboardText,

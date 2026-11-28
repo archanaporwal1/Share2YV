@@ -6,6 +6,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -28,8 +30,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Forum
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.CloudUpload
 import androidx.compose.material.icons.outlined.Forum
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,6 +66,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -110,7 +115,16 @@ class MainActivity : ComponentActivity() {
     @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            ),
+            navigationBarStyle = SystemBarStyle.light(
+                android.graphics.Color.TRANSPARENT,
+                android.graphics.Color.TRANSPARENT
+            )
+        )
         shareViewModel.handleUpdateNotificationIntent(intent)
 
         setContent {
@@ -142,6 +156,8 @@ private fun Share2YVAppShell(
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
     val context = LocalContext.current
+    val density = LocalDensity.current
+    val isImeVisible = WindowInsets.ime.getBottom(density) > 0
 
     val whatsAppSessionPool = viewModel.whatsAppSessionPool
     var hasVisitedWhatsApp by rememberSaveable { mutableStateOf(false) }
@@ -186,6 +202,11 @@ private fun Share2YVAppShell(
     val isScannerOpen = currentDestination?.hasRoute<QrScannerRoute>() == true
     val onSendSelected = currentDestination?.hasRoute<SendToDesktopRoute>() == true
     val onWhatsAppSelected = currentDestination?.hasRoute<WhatsAppWebRoute>() == true
+    val activeWaSlot = whatsAppSessionPool.selectedAccount
+    val inWhatsAppSubPage = onWhatsAppSelected &&
+        whatsAppSessionPool.autoFitScreen &&
+        whatsAppSessionPool.hasOpenChatStates[activeWaSlot] == true &&
+        whatsAppSessionPool.showingChatListStates[activeWaSlot] != true
     LaunchedEffect(onWhatsAppSelected) {
         if (onWhatsAppSelected) {
             hasVisitedWhatsApp = true
@@ -215,7 +236,7 @@ private fun Share2YVAppShell(
             }
         },
         bottomBar = {
-            if (!useNavRail && !isScannerOpen) {
+            if (!useNavRail && !isScannerOpen && !isImeVisible && !inWhatsAppSubPage) {
                 Column {
                     HorizontalDivider(color = YvBorder, thickness = 1.dp)
                     NavigationBar(
@@ -260,6 +281,30 @@ private fun Share2YVAppShell(
                                 unselectedTextColor = YvMuted
                             )
                         )
+                        if (onWhatsAppSelected) {
+                            val toolsVisible = !whatsAppSessionPool.isHeaderSkipped
+                            NavigationBarItem(
+                                selected = toolsVisible,
+                                onClick = {
+                                    whatsAppSessionPool.isHeaderSkipped = !whatsAppSessionPool.isHeaderSkipped
+                                },
+                                modifier = Modifier.testTag("nav_whatsapp_tools"),
+                                icon = {
+                                    Icon(
+                                        imageVector = if (toolsVisible) Icons.Filled.Tune else Icons.Outlined.Tune,
+                                        contentDescription = null
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.wa_tools_nav)) },
+                                colors = NavigationBarItemDefaults.colors(
+                                    selectedIconColor = YvPrimaryDark,
+                                    selectedTextColor = YvPrimaryDark,
+                                    indicatorColor = YvSoftAccent,
+                                    unselectedIconColor = YvMuted,
+                                    unselectedTextColor = YvMuted
+                                )
+                            )
+                        }
                     }
                 }
             }

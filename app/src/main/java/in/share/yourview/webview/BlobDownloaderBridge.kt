@@ -267,6 +267,12 @@ class BlobDownloaderBridge(
                             window.__yvObserverAttachedBody = document.body;
                             window.__yvLayoutObserver.observe(document.body, { childList: true, subtree: true });
                         }
+                        if (!window.__yvResizeObserver && typeof ResizeObserver !== 'undefined' && document.documentElement) {
+                            window.__yvResizeObserver = new ResizeObserver(function() {
+                                window.__yvScheduleLayoutUpdate && window.__yvScheduleLayoutUpdate();
+                            });
+                            window.__yvResizeObserver.observe(document.documentElement);
+                        }
                     } catch (e) {}
                 };
 
@@ -974,7 +980,7 @@ class BlobDownloaderBridge(
 
                 function ensureViewportMeta(autoFit) {
                     var desired = autoFit
-                        ? 'width=device-width, initial-scale=1.0, maximum-scale=3.0, user-scalable=yes'
+                        ? 'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no'
                         : 'width=1024, initial-scale=0.5, maximum-scale=3.0, user-scalable=yes';
                     var meta = document.querySelector('meta[name="viewport"]');
                     if (!meta) {
@@ -1297,7 +1303,7 @@ class BlobDownloaderBridge(
                             pointer-events: auto !important;
                             z-index: 2 !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-role="drawer"] {
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] {
                             position: fixed !important;
                             inset: 0 !important;
                             width: 100vw !important;
@@ -1306,9 +1312,10 @@ class BlobDownloaderBridge(
                             height: 100% !important;
                             visibility: visible !important;
                             pointer-events: auto !important;
-                            z-index: 12 !important;
+                            z-index: 40 !important;
                             overflow-x: hidden !important;
                             overflow-y: auto !important;
+                            box-sizing: border-box !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > header,
@@ -1322,6 +1329,27 @@ class BlobDownloaderBridge(
                             min-width: 0 !important;
                             box-sizing: border-box !important;
                         }
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > header {
+                            padding-left: 44px !important;
+                        }
+                        #__yv_native_back_btn {
+                            position: fixed;
+                            left: 4px;
+                            top: 10px;
+                            width: 38px;
+                            height: 38px;
+                            border: none;
+                            border-radius: 50%;
+                            background: transparent;
+                            display: none;
+                            align-items: center;
+                            justify-content: center;
+                            padding: 0;
+                            margin: 0;
+                            z-index: 35;
+                            cursor: pointer;
+                            -webkit-tap-highlight-color: transparent;
+                        }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > header > div,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > footer > div {
                             min-width: 0 !important;
@@ -1329,8 +1357,52 @@ class BlobDownloaderBridge(
                             box-sizing: border-box !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > header [role="button"],
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main > header button {
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > header button,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > footer [role="button"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > footer button,
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] footer [role="button"],
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] footer button {
                             flex-shrink: 0 !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > footer [contenteditable="true"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > footer [role="textbox"],
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] [contenteditable="true"],
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] [role="textbox"] {
+                            min-width: 0 !important;
+                            max-width: 100% !important;
+                            white-space: pre-wrap !important;
+                            overflow-wrap: anywhere !important;
+                            word-break: break-word !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] > div,
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] footer,
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] header,
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] [role="row"],
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] [role="listitem"],
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] [role="gridcell"],
+                        html.yv-mobile-fit [role="dialog"],
+                        html.yv-mobile-fit [data-animate-modal-popup="true"] {
+                            max-width: 100vw !important;
+                            min-width: 0 !important;
+                            box-sizing: border-box !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] img,
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] video,
+                        html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] canvas,
+                        html.yv-mobile-fit [role="dialog"] img,
+                        html.yv-mobile-fit [role="dialog"] video,
+                        html.yv-mobile-fit [data-animate-modal-popup="true"] img,
+                        html.yv-mobile-fit [data-animate-modal-popup="true"] video {
+                            max-width: 100% !important;
+                            max-height: 80vh !important;
+                            object-fit: contain !important;
+                        }
+                        html.yv-mobile-fit [data-animate-dropdown="true"],
+                        html.yv-mobile-fit [role="menu"] {
+                            max-width: calc(100vw - 16px) !important;
+                            max-height: 75vh !important;
+                            overflow-y: auto !important;
+                            box-sizing: border-box !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [data-testid="msg-container"],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main .message-in,
@@ -1369,17 +1441,25 @@ class BlobDownloaderBridge(
                             padding-left: 8px !important;
                             padding-right: 8px !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main .copyable-text,
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main .selectable-text,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] [title],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] span,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] a,
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] p,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] p {
+                            min-width: 0 !important;
+                            max-width: 100% !important;
+                            white-space: normal !important;
+                            overflow-wrap: anywhere !important;
+                            word-break: break-word !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main .copyable-text,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main .selectable-text,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main .copyable-text span,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main .selectable-text span,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] pre,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] code {
                             min-width: 0 !important;
                             max-width: 100% !important;
-                            white-space: normal !important;
+                            white-space: pre-wrap !important;
                             overflow-wrap: anywhere !important;
                             word-break: break-word !important;
                         }
@@ -1393,7 +1473,6 @@ class BlobDownloaderBridge(
                         html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-role="nav"],
                         html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-role="splash"],
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="main"],
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="drawer"],
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="splash"],
                         html.yv-mobile-fit [data-yv-role="subhidden"] {
                             position: fixed !important;
@@ -1456,7 +1535,7 @@ class BlobDownloaderBridge(
                         if (btns.length < 4) continue;
                         var kwHits = 0;
                         for (var b = 0; b < btns.length; b++) {
-                            var lbl = ((btns[b].getAttribute('aria-label') || '') + ' ' + (btns[b].getAttribute('title') || '')).toLowerCase();
+                            var lbl = getNavButtonLabel(btns[b]);
                             if (/chat|call|status|update|channel|communit|meta/i.test(lbl)) {
                                 kwHits++;
                             }
@@ -1578,6 +1657,23 @@ class BlobDownloaderBridge(
                     var st = window.getComputedStyle(el);
                     if (st.display === 'none') return true;
                     return false;
+                }
+
+                function isActiveDrawerCandidate(el, paneSide) {
+                    if (!el || isElementHiddenByWhatsApp(el) || isIdleDesktopSplash(el)) return false;
+                    if (paneSide && (el === paneSide || el.contains(paneSide))) return false;
+                    return true;
+                }
+
+                function hasVisibleOverlayModal() {
+                    var modals = document.querySelectorAll('[data-testid*="media-viewer" i], [data-animate-modal-popup="true"], [role="dialog"]');
+                    for (var i = 0; i < modals.length; i++) {
+                        var m = modals[i];
+                        if (isElementHiddenByWhatsApp(m)) continue;
+                        var r = m.getBoundingClientRect();
+                        if (r.height > 60 && r.width > 80) return m;
+                    }
+                    return null;
                 }
 
                 function isIdleDesktopSplash(el) {
@@ -1704,6 +1800,44 @@ class BlobDownloaderBridge(
                     }
                 }
 
+                function syncNativeBackButton(visible, mainPane) {
+                    try {
+                        if (!document.body) return;
+                        var btn = document.getElementById('__yv_native_back_btn');
+                        if (!visible) {
+                            if (btn) btn.style.display = 'none';
+                            return;
+                        }
+                        var header = mainPane && mainPane.querySelector ? mainPane.querySelector(':scope > header') : null;
+                        if (!header) {
+                            if (btn) btn.style.display = 'none';
+                            return;
+                        }
+                        var hr = header.getBoundingClientRect();
+                        if (hr.height < 24 || hr.width < 120) {
+                            if (btn) btn.style.display = 'none';
+                            return;
+                        }
+                        if (!btn) {
+                            btn = document.createElement('button');
+                            btn.id = '__yv_native_back_btn';
+                            btn.type = 'button';
+                            btn.setAttribute('aria-label', 'Back');
+                            btn.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg>';
+                            btn.addEventListener('click', function(ev) {
+                                ev.preventDefault();
+                                ev.stopPropagation();
+                                window.__yvShowChatList && window.__yvShowChatList();
+                            });
+                            document.body.appendChild(btn);
+                        }
+                        var cs = window.getComputedStyle(header);
+                        btn.style.color = cs.color || 'inherit';
+                        btn.style.top = Math.max(2, Math.round(hr.top + (hr.height - 38) / 2)) + 'px';
+                        btn.style.display = 'inline-flex';
+                    } catch (e) {}
+                }
+
                 function updateResponsiveLayout() {
                     try {
                         ensureViewportMeta(window.__yvAutoFit);
@@ -1712,6 +1846,14 @@ class BlobDownloaderBridge(
                         var isNarrow = !!window.__yvAutoFit && window.innerWidth < 740;
 
                         if (!isNarrow) {
+                            syncNativeBackButton(false, null);
+                            if (window.__yvAutoFit && !window.__yvReflowRetry) {
+                                window.__yvReflowRetry = true;
+                                setTimeout(function() {
+                                    window.__yvReflowRetry = false;
+                                    updateResponsiveLayout();
+                                }, 90);
+                            }
                             if (rootHtml.classList.contains('yv-mobile-fit')) {
                                 rootHtml.classList.remove('yv-mobile-fit');
                             }
@@ -1885,12 +2027,14 @@ class BlobDownloaderBridge(
                             if (sideCol) setRoleAttr(sideCol, 'side');
                             if (mainCol) setRoleAttr(mainCol, 'main');
 
+                            var hasOpenDrawer = false;
                             if (contentHost) {
                                 for (var ck = 0; ck < contentHost.children.length; ck++) {
                                     var cChild = contentHost.children[ck];
                                     if (cChild === sideCol || cChild === mainCol) continue;
-                                    if (mainCol && !isElementHiddenByWhatsApp(cChild) && !isIdleDesktopSplash(cChild)) {
+                                    if (isActiveDrawerCandidate(cChild, paneSide)) {
                                         setRoleAttr(cChild, 'drawer');
+                                        hasOpenDrawer = true;
                                     } else {
                                         setRoleAttr(cChild, 'splash');
                                     }
@@ -1899,8 +2043,9 @@ class BlobDownloaderBridge(
                                 for (var m = 0; m < shell.children.length; m++) {
                                     var child = shell.children[m];
                                     if (child === bestNav || child === sideCol || child === mainCol) continue;
-                                    if (mainCol && !isElementHiddenByWhatsApp(child) && !isIdleDesktopSplash(child)) {
+                                    if (isActiveDrawerCandidate(child, paneSide)) {
                                         setRoleAttr(child, 'drawer');
+                                        hasOpenDrawer = true;
                                     } else {
                                         setRoleAttr(child, 'splash');
                                     }
@@ -1916,11 +2061,18 @@ class BlobDownloaderBridge(
                                 rootHtml.setAttribute('data-yv-pane', desiredPane);
                             }
                         } else {
+                            var hasOpenDrawer = false;
                             rootHtml.removeAttribute('data-yv-pane');
                         }
 
+                        var hasOverlay = !!hasOpenDrawer || !!hasVisibleOverlayModal();
+                        var showNativeBack = isNarrow && !!mainCol && !window.__yvForceChatList && !hasOverlay;
+                        syncNativeBackButton(showNativeBack, mainPane);
                         if (window.$JS_INTERFACE_NAME) {
-                            window.$JS_INTERFACE_NAME.onChatLayoutChanged(detailPresent, window.__yvForceChatList);
+                            window.$JS_INTERFACE_NAME.onChatLayoutChanged(
+                                detailPresent || hasOverlay,
+                                !hasOverlay && (!detailPresent || !!window.__yvForceChatList)
+                            );
                         }
                     } catch (e) {}
                 }
@@ -2000,23 +2152,38 @@ class BlobDownloaderBridge(
 
                 window.__yvScheduleLayoutUpdate = scheduleLayoutUpdate;
 
+                function dispatchEscapeTo(targetEl) {
+                    try {
+                        var esc = new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true });
+                        (targetEl || document).dispatchEvent(esc);
+                        document.dispatchEvent(esc);
+                    } catch (e) {}
+                }
+
                 window.__yvShowChatList = function() {
-                    var openModal = document.querySelector('[data-testid*="media-viewer" i], [data-animate-modal-popup="true"]');
+                    var openModal = hasVisibleOverlayModal();
                     if (openModal) {
                         var modalClose = openModal.querySelector('[data-icon="x"], [data-icon="close"], [data-icon*="back" i], [aria-label*="Close" i], [aria-label*="Back" i]');
                         if (modalClose) {
                             safeClickElement(modalClose.closest('button, [role="button"]') || modalClose);
-                            return;
+                        } else {
+                            dispatchEscapeTo(openModal);
                         }
+                        setTimeout(updateResponsiveLayout, 80);
+                        setTimeout(updateResponsiveLayout, 260);
+                        return;
                     }
                     var openDrawer = document.querySelector('[data-yv-role="drawer"]');
                     if (openDrawer) {
                         var drawerClose = openDrawer.querySelector('[data-icon="x"], [data-icon="close"], [data-icon*="back" i], [aria-label*="Close" i], [aria-label*="Back" i]');
                         if (drawerClose) {
                             safeClickElement(drawerClose.closest('button, [role="button"]') || drawerClose);
-                            setTimeout(updateResponsiveLayout, 80);
-                            return;
+                        } else {
+                            dispatchEscapeTo(openDrawer);
                         }
+                        setTimeout(updateResponsiveLayout, 80);
+                        setTimeout(updateResponsiveLayout, 260);
+                        return;
                     }
                     window.__yvForceChatList = true;
                     updateResponsiveLayout();
@@ -2032,6 +2199,9 @@ class BlobDownloaderBridge(
 
                 window.__yvEnsureBridgeObservers();
                 updateResponsiveLayout();
+                setTimeout(updateResponsiveLayout, 150);
+                setTimeout(updateResponsiveLayout, 550);
+                setTimeout(updateResponsiveLayout, 1300);
             })();
         """.trimIndent()
     }

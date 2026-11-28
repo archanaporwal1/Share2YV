@@ -95,6 +95,11 @@ class ExampleUnitTest {
         assertTrue(js.contains("isLoggedInWorkspacePresent"))
         assertTrue(js.contains("data-yv-role"))
         assertTrue(js.contains("data-yv-nav-row"))
+        assertTrue(js.contains("isActiveDrawerCandidate"))
+        assertTrue(js.contains("hasVisibleOverlayModal"))
+        assertTrue(js.contains("white-space: pre-wrap"))
+        assertTrue(js.contains("syncNativeBackButton"))
+        assertTrue(js.contains("ResizeObserver"))
         assertTrue(js.contains("window.__yvShowChatList"))
 
         val escapedCall = `in`.share.yourview.webview.BlobDownloaderBridge.buildBridgeCallForUrl(

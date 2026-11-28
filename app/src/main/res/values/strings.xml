@@ -78,6 +78,8 @@
     <string name="wa_select_pair_btn">Pair PIN to Send</string>
     <string name="wa_workspace_short_title">WhatsApp</string>
     <string name="wa_chats_back">Chats</string>
+    <string name="wa_skip_header">Hide</string>
+    <string name="wa_tools_nav">Accounts</string>
 
     <!-- Notifications -->
     <string name="upload_channel_name">Desktop File Transfers</string>

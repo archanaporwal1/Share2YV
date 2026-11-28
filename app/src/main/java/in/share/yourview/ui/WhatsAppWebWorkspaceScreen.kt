@@ -11,6 +11,7 @@ import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.MimeTypeMap
 import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ServiceWorkerController
@@ -45,6 +46,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CollectionsBookmark
 import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Lock
@@ -132,6 +134,7 @@ class WhatsAppWebSessionPool(context: Context) {
 
     var selectedAccount by mutableIntStateOf(1)
     var autoFitScreen by mutableStateOf(true)
+    var isHeaderSkipped by mutableStateOf(false)
 
     private val poolScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -146,6 +149,7 @@ class WhatsAppWebSessionPool(context: Context) {
     var currentOnError: (String) -> Unit = {}
     var currentFileChooserLauncher: ((ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Unit)? = null
     var currentCameraPermissionRequester: ((PermissionRequest) -> Unit)? = null
+    var currentWebPermissionCanceler: ((PermissionRequest) -> Unit)? = null
     var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
     var pendingWebPermissionRequest: PermissionRequest? = null
 
@@ -278,6 +282,9 @@ class WhatsAppWebSessionPool(context: Context) {
                     runCatching { request.deny() }
                 }
             },
+            onWebPermissionCanceled = { request ->
+                currentWebPermissionCanceler?.invoke(request)
+            },
             onRendererGone = { deadView ->
                 if (webViews[slot] === deadView) {
                     (deadView.parent as? ViewGroup)?.removeView(deadView)
@@ -356,19 +363,15 @@ fun WhatsAppWebWorkspaceScreen(
         callback.onReceiveValue(uris)
     }
 
-    val cameraPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
+    val mediaPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
         val req = sessionPool.pendingWebPermissionRequest
         sessionPool.pendingWebPermissionRequest = null
         if (req == null) return@rememberLauncherForActivityResult
-        if (granted) {
-            val videoOnly = req.resources.filter { it == PermissionRequest.RESOURCE_VIDEO_CAPTURE }.toTypedArray()
-            if (videoOnly.isNotEmpty()) {
-                runCatching { req.grant(videoOnly) }.onFailure { runCatching { req.deny() } }
-            } else {
-                runCatching { req.deny() }
-            }
+        val grantedResources = buildGrantedWebResources(context, req)
+        if (grantedResources.isNotEmpty()) {
+            runCatching { req.grant(grantedResources) }.onFailure { runCatching { req.deny() } }
         } else {
             runCatching { req.deny() }
         }
@@ -381,43 +384,50 @@ fun WhatsAppWebWorkspaceScreen(
     sessionPool.currentFileChooserLauncher = { callback, params ->
         sessionPool.pendingFilePathCallback?.onReceiveValue(null)
         sessionPool.pendingFilePathCallback = callback
-        val allowMultiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
-        val acceptTypes = params?.acceptTypes
-            ?.filter { !it.isNullOrBlank() }
-            ?.toTypedArray()
-            ?: emptyArray()
-        val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = if (acceptTypes.size == 1) acceptTypes.first() else "*/*"
-            if (acceptTypes.size > 1) {
-                putExtra(Intent.EXTRA_MIME_TYPES, acceptTypes)
-            }
-            if (allowMultiple) {
-                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-            }
-        }
+        val primaryIntent = buildFileChooserIntent(params, Intent.ACTION_OPEN_DOCUMENT)
         runCatching {
-            fileChooserLauncher.launch(Intent.createChooser(intent, "Attach to WhatsApp"))
+            fileChooserLauncher.launch(primaryIntent)
         }.onFailure {
-            sessionPool.pendingFilePathCallback?.onReceiveValue(null)
-            sessionPool.pendingFilePathCallback = null
-            onError("Unable to open file picker.")
+            val fallbackIntent = buildFileChooserIntent(params, Intent.ACTION_GET_CONTENT)
+            runCatching {
+                fileChooserLauncher.launch(Intent.createChooser(fallbackIntent, "Send via WhatsApp"))
+            }.onFailure {
+                sessionPool.pendingFilePathCallback?.onReceiveValue(null)
+                sessionPool.pendingFilePathCallback = null
+                onError("Unable to open file picker.")
+            }
         }
     }
     sessionPool.currentCameraPermissionRequester = { request ->
-        val wantsVideo = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
-        if (wantsVideo) {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                runCatching { request.grant(arrayOf(PermissionRequest.RESOURCE_VIDEO_CAPTURE)) }
+        val missingPermissions = mutableListOf<String>()
+        if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            missingPermissions.add(Manifest.permission.CAMERA)
+        }
+        if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            missingPermissions.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (missingPermissions.isEmpty()) {
+            val granted = buildGrantedWebResources(context, request)
+            if (granted.isNotEmpty()) {
+                runCatching { request.grant(granted) }.onFailure { runCatching { request.deny() } }
             } else {
-                sessionPool.pendingWebPermissionRequest?.let { old -> runCatching { old.deny() } }
-                sessionPool.pendingWebPermissionRequest = request
-                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                runCatching { request.deny() }
             }
         } else {
-            runCatching { request.deny() }
+            sessionPool.pendingWebPermissionRequest?.let { old -> runCatching { old.deny() } }
+            sessionPool.pendingWebPermissionRequest = request
+            mediaPermissionLauncher.launch(missingPermissions.toTypedArray())
+        }
+    }
+    sessionPool.currentWebPermissionCanceler = { request ->
+        if (sessionPool.pendingWebPermissionRequest === request) {
+            sessionPool.pendingWebPermissionRequest = null
         }
     }
 
@@ -425,8 +435,11 @@ fun WhatsAppWebWorkspaceScreen(
     val activeShowingList = sessionPool.showingChatListStates[selectedAccount] == true
     val activeCanGoBack = sessionPool.canGoBackStates[selectedAccount] == true
 
-    BackHandler(enabled = isVisibleTab && ((autoFitScreen && activeHasOpenChat && !activeShowingList) || activeCanGoBack)) {
-        if (autoFitScreen && activeHasOpenChat && !activeShowingList) {
+    val inSubPage = autoFitScreen && activeHasOpenChat && !activeShowingList
+    val showWorkspaceHeader = isVisibleTab && !inSubPage && !sessionPool.isHeaderSkipped
+
+    BackHandler(enabled = isVisibleTab && (inSubPage || activeCanGoBack)) {
+        if (inSubPage) {
             sessionPool.webViews[selectedAccount]?.evaluateJavascript(
                 BlobDownloaderBridge.buildShowChatListScript(),
                 null
@@ -446,6 +459,12 @@ fun WhatsAppWebWorkspaceScreen(
             if (wv.settings.loadWithOverviewMode != !autoFitScreen) {
                 wv.settings.loadWithOverviewMode = !autoFitScreen
             }
+            wv.settings.textZoom = 100
+            wv.settings.layoutAlgorithm = if (autoFitScreen) {
+                WebSettings.LayoutAlgorithm.NORMAL
+            } else {
+                WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
+            }
             wv.evaluateJavascript(BlobDownloaderBridge.buildResponsiveModeScript(autoFitScreen), null)
         }
     }
@@ -455,18 +474,18 @@ fun WhatsAppWebWorkspaceScreen(
             .fillMaxSize()
             .background(YvBackground)
     ) {
-        if (isVisibleTab) {
-            // Editorial Workspace Header
+        if (showWorkspaceHeader) {
+            // Skippable Editorial Workspace Header (only shown on list view when not skipped)
             Surface(
-            color = YvSurface,
-            border = BorderStroke(1.dp, YvBorder)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                color = YvSurface,
+                border = BorderStroke(1.dp, YvBorder)
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -514,7 +533,7 @@ fun WhatsAppWebWorkspaceScreen(
                             }
 
                             Text(
-                                text = if (activePin.isNotBlank()) "PIN $activePin" else "Pair PIN",
+                                text = if (activePin.isNotBlank()) "PIN $activePin · A$selectedAccount" else "Account $selectedAccount",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                                 color = if (activePin.isNotBlank()) YvPrimary else YvMuted,
                                 maxLines = 1,
@@ -624,10 +643,23 @@ fun WhatsAppWebWorkspaceScreen(
                                 contentDescription = stringResource(R.string.wa_reload_desc)
                             )
                         }
+
+                        IconButton(
+                            onClick = { sessionPool.isHeaderSkipped = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("wa_skip_header_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = stringResource(R.string.wa_skip_header),
+                                tint = YvMuted
+                            )
+                        }
                     }
                 }
 
-                // Segmented Account Chips (Account 1, Account 2, Account 3)
+                // Segmented Account Chips
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -817,6 +849,68 @@ fun WhatsAppWebWorkspaceScreen(
     }
 }
 
+private fun buildFileChooserIntent(
+    params: WebChromeClient.FileChooserParams?,
+    action: String
+): Intent {
+    val allowMultiple = params?.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+    val rawTokens = params?.acceptTypes
+        .orEmpty()
+        .flatMap { it.split(',') }
+        .map { it.trim().lowercase() }
+        .filter { it.isNotEmpty() }
+
+    val mimeMap = MimeTypeMap.getSingleton()
+    val resolvedMimes = rawTokens.mapNotNull { token ->
+        when {
+            token == "*/*" -> "*/*"
+            token.contains('/') -> token
+            token.startsWith(".") -> mimeMap.getMimeTypeFromExtension(token.removePrefix("."))
+            else -> mimeMap.getMimeTypeFromExtension(token)
+        }
+    }.distinct()
+
+    val useWildcard = resolvedMimes.isEmpty() ||
+        resolvedMimes.contains("*/*") ||
+        (rawTokens.isNotEmpty() && resolvedMimes.size < rawTokens.size)
+
+    return Intent(action).apply {
+        addCategory(Intent.CATEGORY_OPENABLE)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        if (useWildcard) {
+            type = "*/*"
+        } else if (resolvedMimes.size == 1) {
+            type = resolvedMimes.first()
+        } else {
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, resolvedMimes.toTypedArray())
+        }
+        if (allowMultiple) {
+            putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+        }
+    }
+}
+
+private fun buildGrantedWebResources(
+    context: Context,
+    request: PermissionRequest
+): Array<String> {
+    val allowed = mutableListOf<String>()
+    if (request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE) &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+        PackageManager.PERMISSION_GRANTED
+    ) {
+        allowed.add(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+    }
+    if (request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE) &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) ==
+        PackageManager.PERMISSION_GRANTED
+    ) {
+        allowed.add(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+    }
+    return allowed.toTypedArray()
+}
+
 private fun buildMatchedDesktopChromeUserAgent(context: Context): String {
     val pkg = WebViewCompat.getCurrentWebViewPackage(context)
     val major = pkg?.versionName?.substringBefore('.')?.toIntOrNull() ?: 133
@@ -844,6 +938,7 @@ private fun createIsolatedWhatsAppWebView(
     onHttpDownload: (String, String, String, String) -> Unit,
     onFileChooser: (ValueCallback<Array<Uri>>, WebChromeClient.FileChooserParams?) -> Unit,
     onWebPermissionRequest: (PermissionRequest) -> Unit,
+    onWebPermissionCanceled: (PermissionRequest) -> Unit,
     onRendererGone: (WebView) -> Unit,
     onError: (String) -> Unit
 ): WebView {
@@ -883,8 +978,13 @@ private fun createIsolatedWhatsAppWebView(
         userAgentString = desktopUa
         useWideViewPort = !autoFitScreen
         loadWithOverviewMode = !autoFitScreen
-        layoutAlgorithm = WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
-        builtInZoomControls = true
+        textZoom = 100
+        layoutAlgorithm = if (autoFitScreen) {
+            WebSettings.LayoutAlgorithm.NORMAL
+        } else {
+            WebSettings.LayoutAlgorithm.TEXT_AUTOSIZING
+        }
+        builtInZoomControls = !autoFitScreen
         displayZoomControls = false
         setSupportMultipleWindows(false)
         mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
@@ -914,6 +1014,12 @@ private fun createIsolatedWhatsAppWebView(
         override fun onPermissionRequest(request: PermissionRequest?) {
             if (request != null) {
                 onWebPermissionRequest(request)
+            }
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+            if (request != null) {
+                onWebPermissionCanceled(request)
             }
         }
     }

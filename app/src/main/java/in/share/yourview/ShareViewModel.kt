@@ -434,7 +434,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
     private fun scheduleZipFlushTimeout() {
         pendingZipFlushJob?.cancel()
         pendingZipFlushJob = viewModelScope.launch {
-            delay(15_000L)
+            delay(30_000L)
             flushPendingZipCaptures()
         }
     }

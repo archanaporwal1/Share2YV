@@ -170,9 +170,14 @@ class WhatsAppWebSessionPool(context: Context) {
                         null
                     )
                 }
-                docIndex != null || !msgDataId.isNullOrBlank() -> {
+                docIndex != null || !msgDataId.isNullOrBlank() || item.kind == "document" -> {
                     wv.evaluateJavascript(
-                        BlobDownloaderBridge.buildTriggerDocDownloadScript(docIndex, msgDataId, item.scrollY),
+                        BlobDownloaderBridge.buildTriggerDocDownloadScript(
+                            docIndex = docIndex,
+                            msgDataId = msgDataId,
+                            scrollY = item.scrollY,
+                            docTitle = item.title
+                        ),
                         null
                     )
                 }
@@ -746,7 +751,7 @@ private fun createIsolatedWhatsAppWebView(
 
     webView.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
         val guessedName = URLUtil.guessFileName(url, contentDisposition, mimeType)
-        if (url.startsWith("blob:", ignoreCase = true)) {
+        if (url.startsWith("blob:", ignoreCase = true) || url.startsWith("data:", ignoreCase = true)) {
             webView.evaluateJavascript(BlobDownloaderBridge.BRIDGE_JS_SCRIPT, null)
             webView.evaluateJavascript(
                 BlobDownloaderBridge.buildBridgeCallForUrl(url, guessedName, mimeType),

@@ -222,11 +222,17 @@ class BlobDownloaderBridge(
             return "window.__yvScanOlderChatItems && window.__yvScanOlderChatItems();"
         }
 
-        fun buildTriggerDocDownloadScript(docIndex: Int?, msgDataId: String?, scrollY: Int? = null): String {
+        fun buildTriggerDocDownloadScript(
+            docIndex: Int?,
+            msgDataId: String?,
+            scrollY: Int? = null,
+            docTitle: String? = null
+        ): String {
             val safeId = escapeJs(msgDataId.orEmpty())
+            val safeTitle = escapeJs(docTitle.orEmpty())
             val idxVal = docIndex ?: -1
             val syVal = scrollY ?: -1
-            return "window.__yvTriggerDocDownload && window.__yvTriggerDocDownload($idxVal, '$safeId', $syVal);"
+            return "window.__yvTriggerDocDownload && window.__yvTriggerDocDownload($idxVal, '$safeId', $syVal, '$safeTitle');"
         }
 
         private fun escapeJs(value: String): String {
@@ -254,6 +260,8 @@ class BlobDownloaderBridge(
                 window.__yvForceChatList = false;
                 window.__yvLastMainPresent = false;
                 window.__yvLayoutTimer = null;
+                window.__yvBlobEventSeq = window.__yvBlobEventSeq || 0;
+                window.__yvDocIdxSeq = window.__yvDocIdxSeq || 1;
 
                 var origCreateObjectURL = URL.createObjectURL;
                 if (origCreateObjectURL) {
@@ -290,6 +298,7 @@ class BlobDownloaderBridge(
 
                 window.__yvFetchAndBridgeBlob = function(blobUrl, suggestedName, suggestedMime) {
                     if (!window.$JS_INTERFACE_NAME || !blobUrl) return;
+                    window.__yvBlobEventSeq = (window.__yvBlobEventSeq || 0) + 1;
                     window.__yvProtectedBlobs[blobUrl] = true;
                     var transferId = 'tx_' + Date.now() + '_' + Math.floor(Math.random() * 100000);
                     var meta = window.__yvBlobMeta[blobUrl] || {};
@@ -342,23 +351,45 @@ class BlobDownloaderBridge(
                         });
                 };
 
+                function maybeBridgeAnchorDownload(anchorEl) {
+                    if (!anchorEl) return false;
+                    var href = anchorEl.getAttribute('href') || anchorEl.href || '';
+                    if (href.indexOf('blob:') === 0 || href.indexOf('data:') === 0) {
+                        var dlName = anchorEl.download || anchorEl.getAttribute('download') || '';
+                        if (dlName || href.indexOf('blob:') === 0) {
+                            window.__yvFetchAndBridgeBlob(href, dlName, '');
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
                 var origAnchorClick = HTMLAnchorElement.prototype.click;
                 HTMLAnchorElement.prototype.click = function() {
                     try {
-                        var href = this.getAttribute('href') || this.href || '';
-                        if (href.indexOf('blob:') === 0) {
-                            var dlName = this.download || this.getAttribute('download') || '';
-                            window.__yvFetchAndBridgeBlob(href, dlName, '');
+                        if (maybeBridgeAnchorDownload(this)) {
                             return;
                         }
                     } catch (e) {}
                     return origAnchorClick.apply(this, arguments);
                 };
 
+                var origAnchorDispatch = HTMLAnchorElement.prototype.dispatchEvent;
+                if (origAnchorDispatch) {
+                    HTMLAnchorElement.prototype.dispatchEvent = function(ev) {
+                        try {
+                            if (ev && ev.type === 'click' && maybeBridgeAnchorDownload(this)) {
+                                return false;
+                            }
+                        } catch (e) {}
+                        return origAnchorDispatch.apply(this, arguments);
+                    };
+                }
+
                 var origWindowOpen = window.open;
                 window.open = function(url) {
                     try {
-                        if (typeof url === 'string' && url.indexOf('blob:') === 0) {
+                        if (typeof url === 'string' && (url.indexOf('blob:') === 0 || url.indexOf('data:') === 0)) {
                             window.__yvFetchAndBridgeBlob(url, '', '');
                             return null;
                         }
@@ -369,11 +400,11 @@ class BlobDownloaderBridge(
                 document.addEventListener('click', function(ev) {
                     var anchor = ev.target && ev.target.closest ? ev.target.closest('a') : null;
                     if (!anchor) return;
-                    var href = anchor.getAttribute('href') || '';
-                    if (href.indexOf('blob:') === 0) {
+                    var href = anchor.getAttribute('href') || anchor.href || '';
+                    if (href.indexOf('blob:') === 0 || (href.indexOf('data:') === 0 && anchor.hasAttribute('download'))) {
                         ev.preventDefault();
                         ev.stopPropagation();
-                        var dlName = anchor.getAttribute('download') || '';
+                        var dlName = anchor.download || anchor.getAttribute('download') || '';
                         window.__yvFetchAndBridgeBlob(href, dlName, '');
                     }
                 }, true);
@@ -400,7 +431,7 @@ class BlobDownloaderBridge(
 
                 var docExtRe = /[\w\-. ()\[\]]+\.(pdf|docx?|xlsx?|pptx?|zip|rar|7z|tar|gz|csv|txt|rtf|odt|ods|odp|apk|json|xml|md|log|vcf|ics|mp3|wav|m4a|ogg|aac|mp4|mov|mkv|avi|svg|psd|heic|webp|exe|dmg|db)\b/i;
                 var docMetaRe = /\b(?:\d+\s+pages?\s*[•·]\s*)?[A-Z0-9]{2,6}\s*[•·]\s*\d+(?:\.\d+)?\s*(?:B|kB|KB|MB|GB)\b/i;
-                var nonDocBtnRe = /forward|react|emoji|smiley|reply|star|context|menu|info/i;
+                var nonDocBtnRe = /forward|react|emoji|smiley|reply|star|context|menu|info|option|more|chevron|down-context|tail|avatar|profile|status|close|cancel|delete|copy/i;
 
                 function extractDocTitleFromRow(row) {
                     var titleNodes = row.querySelectorAll('[title], [aria-label]');
@@ -422,45 +453,161 @@ class BlobDownloaderBridge(
                     return !!row.querySelector('[data-icon*="document" i], [data-icon*="pdf" i], [data-testid*="document" i]');
                 }
 
+                function toClickableHtmlElement(el, stopAt) {
+                    var curr = el;
+                    while (curr && curr !== stopAt && curr !== document.body) {
+                        if (typeof curr.click === 'function') {
+                            return curr;
+                        }
+                        curr = curr.parentElement;
+                    }
+                    return (el && typeof el.click === 'function') ? el : null;
+                }
+
+                function safeClickElement(el) {
+                    if (!el) return false;
+                    try {
+                        el.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, view: window }));
+                        el.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, cancelable: false, view: window }));
+                    } catch (e) {}
+                    var clickable = toClickableHtmlElement(el, document.body);
+                    if (clickable) {
+                        clickable.click();
+                        return true;
+                    }
+                    try {
+                        el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+                        return true;
+                    } catch (e) {}
+                    return false;
+                }
+
                 function findDocClickTarget(row) {
+                    if (!row) return null;
                     var dlBtn = row.querySelector('[data-icon*="download" i], [aria-label*="download" i], [title*="download" i]');
                     if (dlBtn) {
-                        return dlBtn.closest('button, [role="button"], a') || dlBtn;
+                        var dlClickable = dlBtn.closest('button, [role="button"], a, [tabindex]') || toClickableHtmlElement(dlBtn, row);
+                        if (dlClickable) return dlClickable;
                     }
                     var docCard = row.querySelector('[data-testid*="document" i]');
                     if (docCard) {
-                        var cardBtn = docCard.closest('button, [role="button"], a') || docCard.querySelector('button, [role="button"], a') || docCard;
+                        var cardBtn = docCard.closest('button, [role="button"], a, [tabindex]') ||
+                            docCard.querySelector('button, [role="button"], a') ||
+                            toClickableHtmlElement(docCard, row);
                         if (cardBtn) return cardBtn;
                     }
-                    var candidates = row.querySelectorAll('button, [role="button"], a');
+                    var candidates = row.querySelectorAll('button, [role="button"], a, [tabindex]');
                     var docTitle = extractDocTitleFromRow(row);
+                    var docShort = docTitle ? docTitle.slice(0, 18) : '';
                     for (var i = 0; i < candidates.length; i++) {
                         var c = candidates[i];
                         var label = (c.getAttribute('aria-label') || '') + ' ' + (c.getAttribute('title') || '');
                         var iconEl = c.querySelector('[data-icon]');
                         var iconName = iconEl ? (iconEl.getAttribute('data-icon') || '') : '';
+                        if (/download/i.test(label) || /download/i.test(iconName)) {
+                            return toClickableHtmlElement(c, row);
+                        }
                         if (nonDocBtnRe.test(label) || nonDocBtnRe.test(iconName)) continue;
                         var cText = (c.innerText || c.textContent || '').trim();
-                        if ((docTitle && cText.indexOf(docTitle) !== -1) ||
+                        if ((docShort && cText.indexOf(docShort) !== -1) ||
                             docMetaRe.test(cText) ||
-                            /document|pdf|download/i.test(iconName) ||
+                            /document|pdf|doc/i.test(iconName) ||
                             /document|pdf/i.test(label)) {
-                            return c;
+                            return toClickableHtmlElement(c, row);
                         }
                     }
-                    for (var j = 0; j < candidates.length; j++) {
-                        var fb = candidates[j];
-                        var fbLabel = (fb.getAttribute('aria-label') || '') + ' ' + (fb.getAttribute('title') || '');
-                        var fbIcon = fb.querySelector('[data-icon]');
-                        var fbIconName = fbIcon ? (fbIcon.getAttribute('data-icon') || '') : '';
-                        if (nonDocBtnRe.test(fbLabel) || nonDocBtnRe.test(fbIconName)) continue;
-                        return fb;
+                    // Walk upward from filename/metadata/doc-icon inside the bubble for cursor:pointer React card
+                    var seedNodes = row.querySelectorAll('[title], [data-icon*="document" i], [data-icon*="pdf" i]');
+                    for (var s = 0; s < seedNodes.length; s++) {
+                        var sn = seedNodes[s];
+                        var snTitle = sn.getAttribute('title') || '';
+                        var snIcon = sn.getAttribute('data-icon') || '';
+                        if ((docExtRe.test(snTitle) || /document|pdf/i.test(snIcon))) {
+                            var walker = sn;
+                            for (var step = 0; step < 6 && walker && walker !== row; step++) {
+                                if (typeof walker.click === 'function') {
+                                    var cs = window.getComputedStyle(walker);
+                                    if (cs.cursor === 'pointer' || walker.getAttribute('role') === 'button' || walker.tagName === 'BUTTON') {
+                                        return walker;
+                                    }
+                                }
+                                walker = walker.parentElement;
+                            }
+                            var directSeed = toClickableHtmlElement(sn, row);
+                            if (directSeed) return directSeed;
+                        }
                     }
                     return null;
                 }
 
+                function findPreviewOverlayDownloadBtn() {
+                    var dialogs = document.querySelectorAll('[role="dialog"], [data-animate-modal-popup="true"], [data-testid*="media-viewer" i]');
+                    for (var i = 0; i < dialogs.length; i++) {
+                        var dlg = dialogs[i];
+                        if (dlg.closest && dlg.closest('#main')) continue;
+                        var rect = dlg.getBoundingClientRect();
+                        if (rect.width < 120 || rect.height < 120) continue;
+                        var dl = dlg.querySelector('[data-icon*="download" i], [aria-label*="download" i], [title*="download" i]');
+                        if (dl) return dl.closest('button, [role="button"], a') || toClickableHtmlElement(dl, dlg);
+                    }
+                    var fixedDl = document.querySelectorAll('body > div [data-icon*="download" i], body > div [aria-label*="download" i]');
+                    for (var j = 0; j < fixedDl.length; j++) {
+                        var el = fixedDl[j];
+                        if (el.closest && (el.closest('#main') || el.closest('#pane-side') || el.closest('[data-yv-role="side"]'))) continue;
+                        return el.closest('button, [role="button"], a') || toClickableHtmlElement(el, document.body);
+                    }
+                    return null;
+                }
+
+                function closePreviewOverlayIfOpen() {
+                    var dialogs = document.querySelectorAll('[role="dialog"], [data-animate-modal-popup="true"], [data-testid*="media-viewer" i]');
+                    for (var i = 0; i < dialogs.length; i++) {
+                        var dlg = dialogs[i];
+                        if (dlg.closest && dlg.closest('#main')) continue;
+                        var closeBtn = dlg.querySelector('[data-icon="x"], [data-icon="close"], [data-icon*="back" i], [aria-label*="Close" i], [title*="Close" i], [aria-label*="Back" i]');
+                        if (closeBtn) {
+                            safeClickElement(closeBtn.closest('button, [role="button"]') || closeBtn);
+                        }
+                    }
+                }
+
                 window.__yvDocQueue = window.__yvDocQueue || [];
                 window.__yvDocQueueRunning = false;
+
+                function findDocTargetForJob(job) {
+                    var canonical = null;
+                    if (job.docIndex >= 0) {
+                        var tagged = document.querySelector('[data-yv-doc-idx="' + job.docIndex + '"]');
+                        if (tagged && document.body.contains(tagged)) {
+                            canonical = (tagged.closest && tagged.closest('[role="row"]')) || tagged;
+                        }
+                    }
+                    if (!canonical && job.msgDataId) {
+                        var byId = document.querySelector('[data-id="' + job.msgDataId.replace(/"/g, '\\"') + '"]');
+                        if (byId) {
+                            canonical = (byId.closest && byId.closest('[role="row"]')) || byId;
+                        }
+                    }
+                    if (!canonical && job.docTitle) {
+                        var root = document.querySelector('#main');
+                        if (root) {
+                            var needle = job.docTitle.toLowerCase();
+                            var rows = root.querySelectorAll('[role="row"], [data-id]');
+                            for (var r = 0; r < rows.length; r++) {
+                                var rCanon = (rows[r].closest && rows[r].closest('[role="row"]')) || rows[r];
+                                if (!isRowDocumentCard(rCanon)) continue;
+                                var rowTitle = extractDocTitleFromRow(rCanon).toLowerCase();
+                                var rowTxt = (rCanon.innerText || rCanon.textContent || '').toLowerCase();
+                                if ((rowTitle && rowTitle === needle) || rowTxt.indexOf(needle.slice(0, 20)) !== -1) {
+                                    canonical = rCanon;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (!canonical) return null;
+                    return { canonical: canonical, target: findDocClickTarget(canonical) };
+                }
 
                 function processNextDocInQueue() {
                     if (window.__yvDocQueue.length === 0) {
@@ -470,25 +617,61 @@ class BlobDownloaderBridge(
                     window.__yvDocQueueRunning = true;
                     var job = window.__yvDocQueue.shift();
 
-                    function tryClickNow() {
-                        var target = (job.docIndex >= 0) ? document.querySelector('[data-yv-doc-idx="' + job.docIndex + '"]') : null;
-                        if (!target && job.msgDataId) {
-                            var row = document.querySelector('[data-id="' + job.msgDataId.replace(/"/g, '\\"') + '"]');
-                            if (row) {
-                                var canonical = row.closest('[role="row"]') || row;
-                                canonical.scrollIntoView && canonical.scrollIntoView({ block: 'center' });
-                                target = findDocClickTarget(canonical);
+                    function executeClickAndAwaitBlob(match) {
+                        var canonical = match.canonical;
+                        var target = match.target;
+                        if (!target) {
+                            window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.onCaptureError('Document button not found for ' + (job.docTitle || 'file'));
+                            setTimeout(processNextDocInQueue, 200);
+                            return;
+                        }
+                        try {
+                            canonical.scrollIntoView && canonical.scrollIntoView({ block: 'center' });
+                        } catch (e) {}
+                        try {
+                            canonical.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, cancelable: true, view: window }));
+                            canonical.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, cancelable: false, view: window }));
+                        } catch (e) {}
+
+                        var seqBefore = window.__yvBlobEventSeq || 0;
+                        setTimeout(function() {
+                            var hoverDl = canonical.querySelector('[data-icon*="download" i], [aria-label*="download" i], [title*="download" i]');
+                            var actualTarget = hoverDl ? (hoverDl.closest('button, [role="button"], a, [tabindex]') || toClickableHtmlElement(hoverDl, canonical) || target) : target;
+                            safeClickElement(actualTarget);
+
+                            var checks = 0;
+                            var overlayClicked = false;
+                            function pollForBlob() {
+                                if ((window.__yvBlobEventSeq || 0) > seqBefore) {
+                                    if (overlayClicked) {
+                                        setTimeout(closePreviewOverlayIfOpen, 150);
+                                    }
+                                    setTimeout(processNextDocInQueue, 240);
+                                    return;
+                                }
+                                checks++;
+                                if (!overlayClicked && checks === 3) {
+                                    var overlayDl = findPreviewOverlayDownloadBtn();
+                                    if (overlayDl) {
+                                        overlayClicked = true;
+                                        safeClickElement(overlayDl);
+                                    }
+                                }
+                                if (checks >= 12) {
+                                    if (overlayClicked) closePreviewOverlayIfOpen();
+                                    window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.onCaptureError('Could not auto-download "' + (job.docTitle || 'document') + '". Tap it inside chat to share.');
+                                    setTimeout(processNextDocInQueue, 220);
+                                    return;
+                                }
+                                setTimeout(pollForBlob, 180);
                             }
-                        }
-                        if (target) {
-                            target.click();
-                            return true;
-                        }
-                        return false;
+                            setTimeout(pollForBlob, 180);
+                        }, 90);
                     }
 
-                    if (tryClickNow()) {
-                        setTimeout(processNextDocInQueue, 240);
+                    var directMatch = findDocTargetForJob(job);
+                    if (directMatch && directMatch.target) {
+                        executeClickAndAwaitBlob(directMatch);
                         return;
                     }
 
@@ -496,23 +679,28 @@ class BlobDownloaderBridge(
                     var scroller = root ? findChatScroller(root) : null;
                     if (scroller && job.scrollY >= 0) {
                         scroller.scrollTop = job.scrollY;
+                        try { scroller.dispatchEvent(new Event('scroll', { bubbles: true })); } catch (e) {}
                         setTimeout(function() {
-                            if (!tryClickNow()) {
-                                window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.onCaptureError('Document scrolled out of memory. Open it once in chat to download.');
+                            var retryMatch = findDocTargetForJob(job);
+                            if (retryMatch && retryMatch.target) {
+                                executeClickAndAwaitBlob(retryMatch);
+                            } else {
+                                window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.onCaptureError('Document scrolled out of memory. Tap "' + (job.docTitle || 'document') + '" in chat to send.');
+                                setTimeout(processNextDocInQueue, 220);
                             }
-                            setTimeout(processNextDocInQueue, 260);
-                        }, 340);
+                        }, 460);
                     } else {
                         window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.onCaptureError('Document moved out of view. Scroll to it in chat and try again.');
                         setTimeout(processNextDocInQueue, 200);
                     }
                 }
 
-                window.__yvTriggerDocDownload = function(docIndex, msgDataId, scrollY) {
+                window.__yvTriggerDocDownload = function(docIndex, msgDataId, scrollY, docTitle) {
                     window.__yvDocQueue.push({
                         docIndex: docIndex,
                         msgDataId: msgDataId || '',
-                        scrollY: typeof scrollY === 'number' ? scrollY : -1
+                        scrollY: typeof scrollY === 'number' ? scrollY : -1,
+                        docTitle: docTitle || ''
                     });
                     if (!window.__yvDocQueueRunning) {
                         processNextDocInQueue();
@@ -520,16 +708,10 @@ class BlobDownloaderBridge(
                 };
 
                 function scanVisibleChatItems(root, currentScrollY) {
-                    var oldDocs = document.querySelectorAll('[data-yv-doc-idx]');
-                    for (var d = 0; d < oldDocs.length; d++) {
-                        oldDocs[d].removeAttribute('data-yv-doc-idx');
-                    }
-
                     var seenUrls = {};
                     var seenDocNodes = [];
                     var seenDocRows = [];
                     var items = [];
-                    var docCounter = 0;
                     var scrollVal = typeof currentScrollY === 'number' ? Math.round(currentScrollY) : null;
 
                     // 1) Loaded Images, Videos, and Audio blobs in the active chat (skip PDF page preview thumbnails)
@@ -584,9 +766,11 @@ class BlobDownloaderBridge(
 
                         var dataIdNode = canonicalRow.hasAttribute('data-id') ? canonicalRow : canonicalRow.querySelector('[data-id]');
                         var msgDataId = dataIdNode ? (dataIdNode.getAttribute('data-id') || '') : '';
-                        var idx = docCounter++;
+                        var existingIdx = clickTarget.getAttribute('data-yv-doc-idx');
+                        var idx = existingIdx ? parseInt(existingIdx, 10) : (window.__yvDocIdxSeq++);
+                        if (isNaN(idx) || idx < 0) idx = window.__yvDocIdxSeq++;
                         clickTarget.setAttribute('data-yv-doc-idx', String(idx));
-                        var docTitle = extractDocTitleFromRow(canonicalRow) || ('Document_' + (idx + 1));
+                        var docTitle = extractDocTitleFromRow(canonicalRow) || ('Document_' + idx);
                         var compactSub = rowText
                             .replace(docTitle, '')
                             .replace(/\bForwarded\b/gi, '')
@@ -664,6 +848,12 @@ class BlobDownloaderBridge(
                         window.$JS_INTERFACE_NAME.onCaptureError('Open a WhatsApp chat first to select files.');
                         return;
                     }
+                    if (!appendMode) {
+                        var oldDocs = document.querySelectorAll('[data-yv-doc-idx]');
+                        for (var d = 0; d < oldDocs.length; d++) {
+                            oldDocs[d].removeAttribute('data-yv-doc-idx');
+                        }
+                    }
                     var scroller = findChatScroller(root);
                     if (!scroller) {
                         var visible = scanVisibleChatItems(root, 0);
@@ -700,10 +890,11 @@ class BlobDownloaderBridge(
                         }
                         steps++;
                         scroller.scrollTop = Math.max(0, scroller.scrollTop - Math.round(scroller.clientHeight * 0.78));
+                        try { scroller.dispatchEvent(new Event('scroll', { bubbles: true })); } catch (e) {}
                         setTimeout(function() {
                             absorb(scanVisibleChatItems(root, scroller.scrollTop));
                             stepScrollUp();
-                        }, 260);
+                        }, 280);
                     }
                     stepScrollUp();
                 }
@@ -796,27 +987,35 @@ class BlobDownloaderBridge(
                             height: 0 !important;
                             min-height: 0 !important;
                             max-height: 100% !important;
+                            overflow-x: hidden !important;
                             visibility: visible !important;
                             pointer-events: auto !important;
                             z-index: 1 !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] > div,
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] header {
+                            width: 100% !important;
+                            min-width: 0 !important;
+                            max-width: 100vw !important;
+                            box-sizing: border-box !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] {
                             order: 2 !important;
                             position: relative !important;
                             left: auto !important;
-                            flex: 0 0 48px !important;
+                            flex: 0 0 52px !important;
                             width: 100% !important;
                             min-width: 0 !important;
                             max-width: 100vw !important;
-                            height: 48px !important;
-                            min-height: 48px !important;
-                            max-height: 48px !important;
+                            height: 52px !important;
+                            min-height: 52px !important;
+                            max-height: 52px !important;
                             display: flex !important;
                             flex-direction: row !important;
                             flex-wrap: nowrap !important;
                             align-items: center !important;
                             justify-content: space-between !important;
-                            padding: 0 8px !important;
+                            padding: 0 6px !important;
                             margin: 0 !important;
                             box-sizing: border-box !important;
                             border: none !important;
@@ -824,7 +1023,7 @@ class BlobDownloaderBridge(
                             overflow: hidden !important;
                             visibility: visible !important;
                             pointer-events: auto !important;
-                            z-index: 2 !important;
+                            z-index: 15 !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] div,
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] span {
@@ -832,7 +1031,7 @@ class BlobDownloaderBridge(
                             align-items: center !important;
                             height: auto !important;
                             min-height: 0 !important;
-                            max-height: 44px !important;
+                            max-height: 46px !important;
                             width: auto !important;
                             min-width: 0 !important;
                             max-width: 100% !important;
@@ -859,18 +1058,20 @@ class BlobDownloaderBridge(
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] button,
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] [role="button"] {
                             flex: 0 0 auto !important;
-                            width: 34px !important;
+                            width: 36px !important;
                             min-width: 34px !important;
-                            max-width: 34px !important;
-                            height: 34px !important;
+                            max-width: 44px !important;
+                            height: 36px !important;
                             min-height: 34px !important;
-                            max-height: 34px !important;
+                            max-height: 44px !important;
                             margin: 0 !important;
                             padding: 2px !important;
                             display: flex !important;
                             align-items: center !important;
                             justify-content: center !important;
                             box-sizing: border-box !important;
+                            pointer-events: auto !important;
+                            touch-action: manipulation !important;
                         }
                         /* Active Chat Screen (100% full-width conversation like WhatsApp mobile) */
                         html.yv-mobile-fit[data-yv-pane="chat"] [data-yv-shell="1"] {
@@ -1071,6 +1272,70 @@ class BlobDownloaderBridge(
                     }
                 }
 
+                function findWorkspaceShellViaNavHeader() {
+                    var headers = document.querySelectorAll('#app header, header');
+                    var bestNav = null;
+                    var bestShell = null;
+                    var bestScore = 0;
+                    for (var i = 0; i < headers.length; i++) {
+                        var hdr = headers[i];
+                        if (hdr.closest && (hdr.closest('#main') || hdr.closest('#pane-side'))) continue;
+                        var btnCount = hdr.querySelectorAll('button, [role="button"], [role="tab"]').length;
+                        if (btnCount < 4) continue;
+                        var curr = hdr;
+                        while (curr && curr.parentElement && curr.parentElement !== document.body && curr.parentElement !== document.documentElement) {
+                            var parent = curr.parentElement;
+                            if (parent.children.length >= 2) {
+                                var style = window.getComputedStyle(parent);
+                                var isFlexOrGrid = style.display === 'flex' || style.display === 'inline-flex' ||
+                                    style.display === 'grid' || style.display === 'inline-grid' ||
+                                    parent.classList.contains('two');
+                                if (isFlexOrGrid) {
+                                    var score = btnCount + (parent.classList.contains('two') ? 50 : 0);
+                                    if (score > bestScore) {
+                                        bestScore = score;
+                                        bestNav = curr;
+                                        bestShell = parent;
+                                    }
+                                    break;
+                                }
+                            }
+                            curr = parent;
+                        }
+                    }
+                    return bestShell ? { shell: bestShell, nav: bestNav } : null;
+                }
+
+                function isElementHiddenByWhatsApp(el) {
+                    if (!el) return true;
+                    if (el.hasAttribute('hidden') || el.getAttribute('aria-hidden') === 'true') return true;
+                    var st = window.getComputedStyle(el);
+                    if (st.display === 'none') return true;
+                    return false;
+                }
+
+                function isIdleDesktopSplash(el) {
+                    if (!el) return true;
+                    if (el.querySelector && el.querySelector('#main, #pane-side, [role="textbox"], [contenteditable="true"], footer')) {
+                        return false;
+                    }
+                    var txt = (el.innerText || el.textContent || '').trim();
+                    var hasIdleText = /Send and receive messages without keeping your phone online|Download WhatsApp|Get WhatsApp for|End-to-end encrypted|Use WhatsApp on up to|Click on a contact to view|Your personal calls are end-to-end encrypted|Stay updated on topics|Discover channels|Select a chat|Share status updates|Create a community/i.test(txt);
+                    var hasInteractiveList = !!(el.querySelector && el.querySelector('[role="row"], [role="listitem"], [role="gridcell"], input[type="text"], input[type="search"]'));
+                    var hasHeader = !!(el.querySelector && el.querySelector('header'));
+                    if (hasIdleText && !hasInteractiveList && !hasHeader) return true;
+                    if (!hasInteractiveList && !hasHeader && txt.length < 280) return true;
+                    return false;
+                }
+
+                function isActiveDetailPanel(el) {
+                    if (!el || isIdleDesktopSplash(el)) return false;
+                    if (el.querySelector && el.querySelector('#main')) return true;
+                    var hasHeader = !!(el.querySelector && el.querySelector('header'));
+                    var hasFeedOrBody = !!(el.querySelector && el.querySelector('[role="row"], [role="application"], [role="textbox"], [contenteditable="true"], footer, button[aria-label*="Follow" i]'));
+                    return hasHeader && hasFeedOrBody;
+                }
+
                 function updateResponsiveLayout() {
                     try {
                         ensureViewportMeta(window.__yvAutoFit);
@@ -1095,16 +1360,11 @@ class BlobDownloaderBridge(
 
                         var paneSide = document.querySelector('#pane-side');
                         var mainPane = document.querySelector('#main');
-                        var mainPresent = !!mainPane;
-
-                        if (mainPresent && !window.__yvLastMainPresent) {
-                            window.__yvForceChatList = false;
-                        }
-                        window.__yvLastMainPresent = mainPresent;
 
                         var shell = null;
                         var sideCol = null;
                         var mainCol = null;
+                        var bestNav = null;
 
                         if (paneSide && mainPane) {
                             shell = findLowestCommonAncestor(paneSide, mainPane);
@@ -1120,38 +1380,116 @@ class BlobDownloaderBridge(
                             }
                         }
 
-                        if (shell && sideCol) {
+                        if (!shell) {
+                            var existingShell = document.querySelector('[data-yv-shell="1"]');
+                            if (existingShell && document.body.contains(existingShell)) {
+                                shell = existingShell;
+                            } else {
+                                var viaNav = findWorkspaceShellViaNavHeader();
+                                if (viaNav) {
+                                    shell = viaNav.shell;
+                                    bestNav = viaNav.nav;
+                                }
+                            }
+                        }
+
+                        if (shell) {
+                            var children = shell.children;
+                            if (!mainCol && mainPane) {
+                                mainCol = findDirectChildContaining(shell, mainPane);
+                            }
+
+                            if (!bestNav) {
+                                var bestNavScore = 0;
+                                for (var k = 0; k < children.length; k++) {
+                                    var cand = children[k];
+                                    if (cand === mainCol) continue;
+                                    if (cand.querySelector && (cand.querySelector('#main') || cand.querySelector('#pane-side'))) continue;
+                                    var btnCount = cand.querySelectorAll ? cand.querySelectorAll('button, [role="button"], [role="tab"]').length : 0;
+                                    var hasHeader = cand.tagName === 'HEADER' || (cand.querySelector && !!cand.querySelector('header'));
+                                    var score = (cand.tagName === 'HEADER' ? 100 : (hasHeader ? 50 : 0)) + btnCount;
+                                    if ((hasHeader || btnCount >= 4) && score > bestNavScore) {
+                                        bestNav = cand;
+                                        bestNavScore = score;
+                                    }
+                                }
+                            }
+
+                            // Re-evaluate sideCol: handle Calls / Status / Channels / Communities even when #pane-side is unmounted OR hidden behind a sibling drawer
+                            var activeDrawers = [];
+                            var fallbackSide = null;
+                            for (var s = 0; s < children.length; s++) {
+                                var sc = children[s];
+                                if (sc === bestNav || sc === mainCol) continue;
+                                if (isElementHiddenByWhatsApp(sc)) continue;
+                                if (!isIdleDesktopSplash(sc)) {
+                                    activeDrawers.push(sc);
+                                } else if (!fallbackSide) {
+                                    fallbackSide = sc;
+                                }
+                            }
+
+                            if (activeDrawers.length > 0) {
+                                // Prefer a newly mounted non-#pane-side visible drawer if #pane-side is inactive or covered, else first visible active column
+                                var nonPaneSideDrawer = null;
+                                for (var ad = activeDrawers.length - 1; ad >= 0; ad--) {
+                                    var dEl = activeDrawers[ad];
+                                    if (!paneSide || !dEl.contains(paneSide)) {
+                                        if (!isActiveDetailPanel(dEl) || activeDrawers.length === 1) {
+                                            nonPaneSideDrawer = dEl;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (nonPaneSideDrawer && (!sideCol || isElementHiddenByWhatsApp(sideCol) || activeDrawers.length > 1)) {
+                                    if (!mainCol && activeDrawers.length >= 2 && isActiveDetailPanel(activeDrawers[activeDrawers.length - 1])) {
+                                        mainCol = activeDrawers[activeDrawers.length - 1];
+                                        sideCol = activeDrawers[0];
+                                    } else {
+                                        sideCol = nonPaneSideDrawer;
+                                    }
+                                } else {
+                                    sideCol = sideCol && !isElementHiddenByWhatsApp(sideCol) ? sideCol : activeDrawers[0];
+                                }
+                            } else if (!sideCol) {
+                                sideCol = fallbackSide;
+                            }
+
+                            // Also detect if a secondary non-#main Channel/Community detail panel opened alongside sideCol
+                            if (!mainCol && activeDrawers.length >= 2) {
+                                for (var dc = activeDrawers.length - 1; dc >= 0; dc--) {
+                                    if (activeDrawers[dc] !== sideCol && isActiveDetailPanel(activeDrawers[dc])) {
+                                        mainCol = activeDrawers[dc];
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        var detailPresent = !!mainCol;
+                        if (detailPresent && !window.__yvLastMainPresent) {
+                            window.__yvForceChatList = false;
+                        }
+                        window.__yvLastMainPresent = detailPresent;
+
+                        if (shell && (sideCol || mainCol || bestNav)) {
                             if (shell.getAttribute('data-yv-shell') !== '1') {
                                 clearDynamicRoles();
                                 shell.setAttribute('data-yv-shell', '1');
                             }
-                            setRoleAttr(sideCol, 'side');
-                            if (mainCol) {
-                                setRoleAttr(mainCol, 'main');
-                            }
+                            if (sideCol) setRoleAttr(sideCol, 'side');
+                            if (mainCol) setRoleAttr(mainCol, 'main');
 
-                            var children = shell.children;
-                            var bestNav = null;
-                            var bestNavScore = 0;
-                            for (var k = 0; k < children.length; k++) {
-                                var cand = children[k];
-                                if (cand === sideCol || cand === mainCol) continue;
-                                if (cand.querySelector && cand.querySelector('#main')) continue;
-                                var btnCount = cand.querySelectorAll ? cand.querySelectorAll('button, [role="button"], [role="tab"]').length : 0;
-                                var hasHeader = cand.tagName === 'HEADER' || (cand.querySelector && !!cand.querySelector('header'));
-                                var score = (cand.tagName === 'HEADER' ? 100 : (hasHeader ? 50 : 0)) + btnCount;
-                                if ((hasHeader || btnCount >= 3) && score > bestNavScore) {
-                                    bestNav = cand;
-                                    bestNavScore = score;
-                                }
-                            }
-                            for (var m = 0; m < children.length; m++) {
-                                var child = children[m];
+                            var shellKids = shell.children;
+                            for (var m = 0; m < shellKids.length; m++) {
+                                var child = shellKids[m];
                                 if (child === sideCol || child === mainCol) continue;
                                 setRoleAttr(child, child === bestNav ? 'nav' : 'splash');
                             }
 
-                            tagWindowsDownloadPromo(sideCol, paneSide);
+                            if (sideCol) {
+                                tagWindowsDownloadPromo(sideCol, paneSide);
+                            }
 
                             var desiredPane = (mainCol && !window.__yvForceChatList) ? 'chat' : 'chats';
                             if (rootHtml.getAttribute('data-yv-pane') !== desiredPane) {
@@ -1163,7 +1501,7 @@ class BlobDownloaderBridge(
                         }
 
                         if (window.$JS_INTERFACE_NAME) {
-                            window.$JS_INTERFACE_NAME.onChatLayoutChanged(mainPresent, window.__yvForceChatList);
+                            window.$JS_INTERFACE_NAME.onChatLayoutChanged(detailPresent, window.__yvForceChatList);
                         }
                     } catch (e) {}
                 }
@@ -1173,13 +1511,18 @@ class BlobDownloaderBridge(
                     window.__yvLayoutTimer = setTimeout(function() {
                         window.__yvLayoutTimer = null;
                         updateResponsiveLayout();
-                    }, 180);
+                    }, 120);
                 }
 
                 document.addEventListener('click', function(ev) {
-                    if (ev.target && ev.target.closest && ev.target.closest('#pane-side')) {
+                    if (!ev.target || !ev.target.closest) return;
+                    if (ev.target.closest('#pane-side') || ev.target.closest('[data-yv-role="side"]')) {
                         window.__yvForceChatList = false;
                         setTimeout(updateResponsiveLayout, 80);
+                        setTimeout(updateResponsiveLayout, 280);
+                    } else if (ev.target.closest('[data-yv-role="nav"]') || ev.target.closest('header')) {
+                        setTimeout(updateResponsiveLayout, 60);
+                        setTimeout(updateResponsiveLayout, 260);
                     }
                 }, true);
 

@@ -155,7 +155,6 @@ private fun Share2YVAppShell(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
-                    viewModel.retryPendingApkInstallIfPermitted()
                     viewModel.checkForAppUpdate(userInitiated = false)
                     whatsAppSessionPool.resumeActive()
                 }
@@ -456,10 +455,8 @@ private fun Share2YVAppShell(
     uiState.availableUpdate?.let { update ->
         UpdateAvailableDialog(
             updateInfo = update,
-            isDownloading = uiState.isDownloadingUpdate,
-            downloadProgress = uiState.updateDownloadProgress,
             onUpdateNow = { info ->
-                viewModel.downloadAndInstallAppUpdate(info)
+                viewModel.openAppUpdateDownload(info)
             },
             onDismiss = viewModel::dismissAppUpdateDialog
         )

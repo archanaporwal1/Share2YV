@@ -546,7 +546,7 @@ fun WhatsAppWebWorkspaceScreen(
                                             append("Pair PIN")
                                         }
                                         append(" · ")
-                                        append(if (autoFitScreen) "Mobile" else "Wide")
+                                        append(if (autoFitScreen) "Fit" else "Wide")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = if (activePin.isNotBlank()) YvPrimary else YvMuted,

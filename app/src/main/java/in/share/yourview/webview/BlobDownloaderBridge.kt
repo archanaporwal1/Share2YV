@@ -1177,10 +1177,25 @@ class BlobDownloaderBridge(
                             box-sizing: border-box !important;
                             overflow-x: hidden !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="row"] div,
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="listitem"] div {
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="row"] > div,
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="listitem"] > div {
+                            width: 100% !important;
                             min-width: 0 !important;
-                            max-width: 100vw !important;
+                            max-width: 100% !important;
+                            overflow: hidden !important;
+                            box-sizing: border-box !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="gridcell"] {
+                            min-width: 0 !important;
+                            max-width: 100% !important;
+                            overflow: hidden !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="row"] [title],
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] [role="listitem"] [title] {
+                            min-width: 0 !important;
+                            max-width: 100% !important;
+                            overflow: hidden !important;
+                            text-overflow: ellipsis !important;
                         }
 
                         /* Bottom Workspace Navigation Bar */
@@ -1188,62 +1203,69 @@ class BlobDownloaderBridge(
                             order: 2 !important;
                             position: relative !important;
                             left: auto !important;
-                            flex: 0 0 54px !important;
+                            flex: 0 0 52px !important;
                             width: 100vw !important;
                             min-width: 0 !important;
                             max-width: 100vw !important;
-                            height: 54px !important;
-                            min-height: 54px !important;
-                            max-height: 54px !important;
+                            height: 52px !important;
+                            min-height: 52px !important;
+                            max-height: 52px !important;
+                            display: flex !important;
+                            flex-direction: row !important;
+                            flex-wrap: nowrap !important;
+                            align-items: center !important;
+                            justify-content: space-between !important;
+                            padding: 0 6px !important;
+                            margin: 0 !important;
+                            box-sizing: border-box !important;
+                            border: none !important;
+                            border-top: 1px solid rgba(128, 128, 128, 0.18) !important;
+                            overflow-x: auto !important;
+                            overflow-y: hidden !important;
+                            visibility: visible !important;
+                            pointer-events: auto !important;
+                            z-index: 30 !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] [data-yv-nav-row="1"] {
                             display: flex !important;
                             flex-direction: row !important;
                             flex-wrap: nowrap !important;
                             align-items: center !important;
                             justify-content: space-around !important;
-                            padding: 0 4px !important;
-                            margin: 0 !important;
-                            box-sizing: border-box !important;
-                            border: none !important;
-                            border-top: 1px solid rgba(128, 128, 128, 0.18) !important;
-                            overflow: hidden !important;
-                            visibility: visible !important;
-                            pointer-events: auto !important;
-                            z-index: 30 !important;
-                        }
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > div,
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > div > div {
-                            display: flex !important;
-                            flex-direction: row !important;
-                            align-items: center !important;
-                            height: auto !important;
+                            flex: 0 1 auto !important;
+                            height: 44px !important;
                             min-height: 0 !important;
-                            max-height: 46px !important;
+                            max-height: 44px !important;
                             width: auto !important;
                             min-width: 0 !important;
-                            max-width: 100% !important;
+                            max-width: none !important;
                             margin: 0 !important;
                             padding: 0 !important;
                             gap: 2px !important;
                             border: none !important;
+                            overflow: visible !important;
                             box-sizing: border-box !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > div {
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] > [data-yv-nav-row="1"]:only-child {
                             flex: 1 1 auto !important;
-                            justify-content: space-around !important;
+                            width: 100% !important;
+                            justify-content: space-between !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] hr {
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] hr,
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] [data-yv-nav-sep="1"] {
                             display: none !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] button,
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] [role="button"],
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="nav"] [role="tab"] {
+                            position: relative !important;
                             flex: 0 0 auto !important;
-                            width: 36px !important;
-                            min-width: 32px !important;
-                            max-width: 44px !important;
-                            height: 36px !important;
-                            min-height: 32px !important;
-                            max-height: 44px !important;
+                            width: 34px !important;
+                            min-width: 30px !important;
+                            max-width: 40px !important;
+                            height: 34px !important;
+                            min-height: 30px !important;
+                            max-height: 40px !important;
                             margin: 0 !important;
                             padding: 2px !important;
                             display: flex !important;
@@ -1531,6 +1553,14 @@ class BlobDownloaderBridge(
                     var oldRoles = document.querySelectorAll('[data-yv-role]');
                     for (var j = 0; j < oldRoles.length; j++) {
                         oldRoles[j].removeAttribute('data-yv-role');
+                    }
+                    var oldNavRows = document.querySelectorAll('[data-yv-nav-row]');
+                    for (var nr = 0; nr < oldNavRows.length; nr++) {
+                        oldNavRows[nr].removeAttribute('data-yv-nav-row');
+                    }
+                    var oldNavSeps = document.querySelectorAll('[data-yv-nav-sep]');
+                    for (var ns = 0; ns < oldNavSeps.length; ns++) {
+                        oldNavSeps[ns].removeAttribute('data-yv-nav-sep');
                     }
                 }
 
@@ -1836,7 +1866,21 @@ class BlobDownloaderBridge(
                                 clearDynamicRoles();
                                 shell.setAttribute('data-yv-shell', '1');
                             }
-                            if (bestNav) setRoleAttr(bestNav, 'nav');
+                            if (bestNav) {
+                                setRoleAttr(bestNav, 'nav');
+                                var navBtns = bestNav.querySelectorAll('button, [role="button"], [role="tab"]');
+                                for (var nb = 0; nb < navBtns.length; nb++) {
+                                    var ancestor = navBtns[nb].parentElement;
+                                    while (ancestor && ancestor !== bestNav && bestNav.contains(ancestor)) {
+                                        ancestor.setAttribute('data-yv-nav-row', '1');
+                                        ancestor = ancestor.parentElement;
+                                    }
+                                }
+                                var navSeps = bestNav.querySelectorAll('hr, [role="separator"]');
+                                for (var nsp = 0; nsp < navSeps.length; nsp++) {
+                                    navSeps[nsp].setAttribute('data-yv-nav-sep', '1');
+                                }
+                            }
                             if (contentHost) setRoleAttr(contentHost, 'content');
                             if (sideCol) setRoleAttr(sideCol, 'side');
                             if (mainCol) setRoleAttr(mainCol, 'main');

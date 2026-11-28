@@ -153,13 +153,43 @@ class WhatsAppWebSessionPool(context: Context) {
     var pendingFilePathCallback: ValueCallback<Array<Uri>>? = null
     var pendingWebPermissionRequest: PermissionRequest? = null
 
-    init {
+    private var webViewCachePrepared = false
+
+    private fun ensureWebViewCacheReady() {
+        if (webViewCachePrepared) return
+        webViewCachePrepared = true
         runCatching {
-            val swSettings = ServiceWorkerController.getInstance().serviceWorkerWebSettings
-            swSettings.allowContentAccess = true
-            swSettings.allowFileAccess = true
-            swSettings.blockNetworkLoads = false
-            swSettings.cacheMode = WebSettings.LOAD_DEFAULT
+            val baseCache = appContext.cacheDir
+            val requiredDirs = listOf(
+                File(baseCache, "WebView/Default/HTTP Cache/Code Cache/js"),
+                File(baseCache, "WebView/Default/HTTP Cache/Code Cache/wasm"),
+                File(baseCache, "WebView/Default/HTTP Cache/Cache_Data")
+            )
+            requiredDirs.forEach { target ->
+                var curr: File? = target
+                val chain = mutableListOf<File>()
+                while (curr != null && curr != baseCache) {
+                    chain.add(curr)
+                    curr = curr.parentFile
+                }
+                for (dir in chain.asReversed()) {
+                    if (dir.exists() && !dir.isDirectory) {
+                        dir.delete()
+                    }
+                    if (!dir.exists()) {
+                        dir.mkdir()
+                    }
+                }
+            }
+        }
+        if (!multiProfileSupported) {
+            runCatching {
+                val swSettings = ServiceWorkerController.getInstance().serviceWorkerWebSettings
+                swSettings.allowContentAccess = true
+                swSettings.allowFileAccess = true
+                swSettings.blockNetworkLoads = false
+                swSettings.cacheMode = WebSettings.LOAD_DEFAULT
+            }
         }
     }
 
@@ -171,13 +201,15 @@ class WhatsAppWebSessionPool(context: Context) {
     }
 
     fun flushAllCookies() {
-        runCatching { CookieManager.getInstance().flush() }
+        if (webViews.isEmpty()) return
         if (multiProfileSupported) {
-            listOf(1, 2, 3).forEach { slot ->
+            webViews.keys.forEach { slot ->
                 runCatching {
                     ProfileStore.getInstance().getProfile("wa_account_$slot")?.cookieManager?.flush()
                 }
             }
+        } else {
+            runCatching { CookieManager.getInstance().flush() }
         }
     }
 
@@ -237,6 +269,7 @@ class WhatsAppWebSessionPool(context: Context) {
             existing.resumeTimers()
             return existing
         }
+        ensureWebViewCacheReady()
         return createIsolatedWhatsAppWebView(
             context = appContext,
             accountSlot = slot,
@@ -996,6 +1029,16 @@ private fun createIsolatedWhatsAppWebView(
         onCaptured = onBlobCaptured,
         onChatItemsScanned = onChatItemsScanned,
         onChatPaneStateChanged = onChatPaneStateChanged,
+        onExternalUrl = { url ->
+            runCatching {
+                val external = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(external)
+            }.onFailure {
+                onError("Unable to open link.")
+            }
+        },
         onError = onError
     )
     webView.addJavascriptInterface(bridge, BlobDownloaderBridge.JS_INTERFACE_NAME)

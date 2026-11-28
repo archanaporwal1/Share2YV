@@ -2,6 +2,9 @@ package `in`.share.yourview.ui
 
 import android.graphics.BitmapFactory
 import android.util.Base64
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -35,6 +38,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Image
@@ -67,6 +71,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -78,6 +83,7 @@ import `in`.share.yourview.R
 import `in`.share.yourview.StagedShareBatch
 import `in`.share.yourview.data.PinParser
 import `in`.share.yourview.data.ShareStagingHelper
+import java.io.File
 import `in`.share.yourview.ui.theme.JetBrainsMonoFontFamily
 import `in`.share.yourview.ui.theme.YvBackground
 import `in`.share.yourview.ui.theme.YvBorder
@@ -466,8 +472,28 @@ fun WhatsAppBlobBottomSheet(
     onClearAll: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val context = LocalContext.current
     val hasValidPin = PinParser.isValidPin(activePin)
     val totalBytes = captures.sumOf { it.sizeBytes }
+    var pendingSaveCapture by remember { mutableStateOf<WhatsAppBlobCapture?>(null) }
+
+    val saveDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*")
+    ) { destUri ->
+        val capture = pendingSaveCapture
+        pendingSaveCapture = null
+        if (destUri != null && capture != null) {
+            runCatching {
+                val src = File(capture.localFilePath)
+                context.contentResolver.openOutputStream(destUri)?.use { out ->
+                    src.inputStream().use { input -> input.copyTo(out) }
+                } ?: error("Cannot write destination file")
+                Toast.makeText(context, "Saved ${capture.fileName}", Toast.LENGTH_SHORT).show()
+            }.onFailure {
+                Toast.makeText(context, "Failed to save ${capture.fileName}", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onAddMore,
@@ -553,6 +579,20 @@ fun WhatsAppBlobBottomSheet(
                                     color = YvMuted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    pendingSaveCapture = capture
+                                    saveDocumentLauncher.launch(capture.fileName)
+                                },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Download,
+                                    contentDescription = "Save ${capture.fileName} to device",
+                                    tint = YvPrimaryDark,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                             IconButton(

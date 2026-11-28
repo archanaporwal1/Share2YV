@@ -99,6 +99,9 @@ class ExampleUnitTest {
         assertTrue(js.contains("hasVisibleOverlayModal"))
         assertTrue(js.contains("white-space: pre-wrap"))
         assertTrue(js.contains("syncNativeBackButton"))
+        assertTrue(js.contains("fitMainMessageRows"))
+        assertTrue(js.contains("clampFloatingMenus"))
+        assertTrue(js.contains("openExternalUrl"))
         assertTrue(js.contains("ResizeObserver"))
         assertTrue(js.contains("window.__yvShowChatList"))
 

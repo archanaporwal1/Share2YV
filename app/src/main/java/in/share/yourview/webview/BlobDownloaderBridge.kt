@@ -44,6 +44,7 @@ class BlobDownloaderBridge(
     private val onCaptured: (WhatsAppBlobCapture) -> Unit,
     private val onChatItemsScanned: (List<ChatSelectableItem>, Boolean) -> Unit = { _, _ -> },
     private val onChatPaneStateChanged: (hasOpenChat: Boolean, showingChatList: Boolean) -> Unit = { _, _ -> },
+    private val onExternalUrl: (String) -> Unit = {},
     private val onError: (String) -> Unit
 ) {
 
@@ -171,6 +172,13 @@ class BlobDownloaderBridge(
             }
         }.getOrDefault(emptyList())
         mainHandler.post { onChatItemsScanned(parsed, append) }
+    }
+
+    @JavascriptInterface
+    fun openExternalUrl(url: String) {
+        val clean = url.trim()
+        if (clean.isEmpty()) return
+        mainHandler.post { onExternalUrl(clean) }
     }
 
     @JavascriptInterface
@@ -456,11 +464,30 @@ class BlobDownloaderBridge(
                     };
                 }
 
+                function isExternalNonWhatsAppUrl(rawUrl) {
+                    if (!rawUrl || typeof rawUrl !== 'string') return false;
+                    var trimmed = rawUrl.trim();
+                    if (/^(tel:|mailto:|geo:|sms:)/i.test(trimmed)) return true;
+                    if (!/^https?:\/\//i.test(trimmed)) return false;
+                    try {
+                        var host = new URL(trimmed).hostname.toLowerCase();
+                        return !(host === 'whatsapp.com' || host.endsWith('.whatsapp.com') ||
+                            host === 'whatsapp.net' || host.endsWith('.whatsapp.net') ||
+                            host === 'fbcdn.net' || host.endsWith('.fbcdn.net'));
+                    } catch (e) {
+                        return false;
+                    }
+                }
+
                 var origWindowOpen = window.open;
                 window.open = function(url) {
                     try {
                         if (typeof url === 'string' && (url.indexOf('blob:') === 0 || url.indexOf('data:') === 0)) {
                             window.__yvFetchAndBridgeBlob(url, '', '');
+                            return null;
+                        }
+                        if (typeof url === 'string' && isExternalNonWhatsAppUrl(url) && window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.openExternalUrl) {
+                            window.$JS_INTERFACE_NAME.openExternalUrl(url);
                             return null;
                         }
                     } catch (e) {}
@@ -476,6 +503,12 @@ class BlobDownloaderBridge(
                         ev.stopPropagation();
                         var dlName = anchor.download || anchor.getAttribute('download') || '';
                         window.__yvFetchAndBridgeBlob(href, dlName, '');
+                        return;
+                    }
+                    if (isExternalNonWhatsAppUrl(href) && window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.openExternalUrl) {
+                        ev.preventDefault();
+                        ev.stopPropagation();
+                        window.$JS_INTERFACE_NAME.openExternalUrl(href);
                     }
                 }, true);
 
@@ -1319,7 +1352,9 @@ class BlobDownloaderBridge(
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > header,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > header,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > footer,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > footer,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="application"],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [data-testid="conversation-panel-messages"],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"],
@@ -1329,13 +1364,17 @@ class BlobDownloaderBridge(
                             min-width: 0 !important;
                             box-sizing: border-box !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main > header {
-                            padding-left: 44px !important;
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > header,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > header {
+                            padding-left: 42px !important;
+                            padding-right: 4px !important;
+                            min-height: 52px !important;
+                            gap: 4px !important;
                         }
                         #__yv_native_back_btn {
                             position: fixed;
                             left: 4px;
-                            top: 10px;
+                            top: 8px;
                             width: 38px;
                             height: 38px;
                             border: none;
@@ -1351,21 +1390,35 @@ class BlobDownloaderBridge(
                             -webkit-tap-highlight-color: transparent;
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > header > div,
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main > footer > div {
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > header > div,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > footer > div,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > footer > div {
                             min-width: 0 !important;
                             max-width: 100% !important;
                             box-sizing: border-box !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > header [role="button"],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > header button,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > header [role="button"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > header button {
+                            flex-shrink: 0 !important;
+                            margin-left: 0 !important;
+                            margin-right: 0 !important;
+                            padding: 5px !important;
+                            min-width: 32px !important;
+                        }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > footer [role="button"],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > footer button,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > footer [role="button"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > footer button,
                         html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] footer [role="button"],
                         html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] footer button {
                             flex-shrink: 0 !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > footer [contenteditable="true"],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > footer [role="textbox"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > footer [contenteditable="true"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > footer [role="textbox"],
                         html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] [contenteditable="true"],
                         html.yv-mobile-fit[data-yv-pane] [data-yv-role="drawer"] [role="textbox"] {
                             min-width: 0 !important;
@@ -1397,6 +1450,11 @@ class BlobDownloaderBridge(
                             max-height: 80vh !important;
                             object-fit: contain !important;
                         }
+                        html.yv-mobile-fit button,
+                        html.yv-mobile-fit [role="button"] {
+                            -webkit-touch-callout: none !important;
+                            touch-action: manipulation !important;
+                        }
                         html.yv-mobile-fit [data-animate-dropdown="true"],
                         html.yv-mobile-fit [role="menu"] {
                             max-width: calc(100vw - 16px) !important;
@@ -1404,10 +1462,30 @@ class BlobDownloaderBridge(
                             overflow-y: auto !important;
                             box-sizing: border-box !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main [data-testid="msg-container"],
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main .message-in,
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main .message-out {
-                            max-width: calc(100vw - 44px) !important;
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main .message-out,
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [data-id]:not([data-testid="msg-container"]),
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [data-yv-msg-wrap="1"] {
+                            width: 100% !important;
+                            max-width: 100% !important;
+                            min-width: 0 !important;
+                            padding-left: 8px !important;
+                            padding-right: 8px !important;
+                            padding-inline-start: 8px !important;
+                            padding-inline-end: 8px !important;
+                            margin-left: 0 !important;
+                            margin-right: 0 !important;
+                            box-sizing: border-box !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] {
+                            padding-left: 0 !important;
+                            padding-right: 0 !important;
+                            padding-inline-start: 0 !important;
+                            padding-inline-end: 0 !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main [data-testid="msg-container"] {
+                            max-width: 82vw !important;
                             min-width: 0 !important;
                             width: auto !important;
                             box-sizing: border-box !important;
@@ -1435,11 +1513,10 @@ class BlobDownloaderBridge(
                             width: 100% !important;
                             overflow-x: hidden !important;
                         }
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main > header,
                         html.yv-mobile-fit[data-yv-pane="chat"] #main > footer,
-                        html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] > div {
-                            padding-left: 8px !important;
-                            padding-right: 8px !important;
+                        html.yv-mobile-fit[data-yv-pane="chat"] #main > div > footer {
+                            padding: 4px 6px 6px 6px !important;
+                            min-height: 0 !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] [title],
                         html.yv-mobile-fit[data-yv-pane="chat"] #main [role="row"] span,
@@ -1800,6 +1877,30 @@ class BlobDownloaderBridge(
                     }
                 }
 
+                function fitMainMessageRows(mainPane) {
+                    try {
+                        if (!mainPane || !mainPane.querySelectorAll) return;
+                        var rows = mainPane.querySelectorAll('[role="row"]');
+                        for (var r = 0; r < rows.length; r++) {
+                            var row = rows[r];
+                            var divs = row.querySelectorAll('div');
+                            for (var d = 0; d < divs.length; d++) {
+                                var div = divs[d];
+                                if (div.getAttribute('data-testid') === 'msg-container') continue;
+                                if (div.closest && div.closest('[data-testid="msg-container"]')) continue;
+                                if (div.querySelector && div.querySelector('.message-in, .message-out, [data-testid="msg-container"]')) {
+                                    var cs = window.getComputedStyle(div);
+                                    var pl = parseFloat(cs.paddingLeft) || 0;
+                                    var pr = parseFloat(cs.paddingRight) || 0;
+                                    if (pl > 18 || pr > 18) {
+                                        div.setAttribute('data-yv-msg-wrap', '1');
+                                    }
+                                }
+                            }
+                        }
+                    } catch (e) {}
+                }
+
                 function syncNativeBackButton(visible, mainPane) {
                     try {
                         if (!document.body) return;
@@ -1808,7 +1909,7 @@ class BlobDownloaderBridge(
                             if (btn) btn.style.display = 'none';
                             return;
                         }
-                        var header = mainPane && mainPane.querySelector ? mainPane.querySelector(':scope > header') : null;
+                        var header = mainPane && mainPane.querySelector ? mainPane.querySelector('header') : null;
                         if (!header) {
                             if (btn) btn.style.display = 'none';
                             return;
@@ -1831,10 +1932,44 @@ class BlobDownloaderBridge(
                             });
                             document.body.appendChild(btn);
                         }
-                        var cs = window.getComputedStyle(header);
-                        btn.style.color = cs.color || 'inherit';
+                        var iconSample = header.querySelector('button, [role="button"], svg, [data-icon]');
+                        var iconColor = iconSample ? window.getComputedStyle(iconSample).color : '';
+                        if (!iconColor || iconColor === 'rgba(0, 0, 0, 0)' || iconColor === 'transparent') {
+                            var headerBg = window.getComputedStyle(header).backgroundColor || '';
+                            var rgbMatch = headerBg.match(/\d+/g);
+                            var isDarkHeader = rgbMatch && rgbMatch.length >= 3 &&
+                                ((+rgbMatch[0] * 0.299 + +rgbMatch[1] * 0.587 + +rgbMatch[2] * 0.114) < 128);
+                            iconColor = isDarkHeader ? '#aebac1' : '#54656f';
+                        }
+                        btn.style.color = iconColor;
                         btn.style.top = Math.max(2, Math.round(hr.top + (hr.height - 38) / 2)) + 'px';
                         btn.style.display = 'inline-flex';
+                    } catch (e) {}
+                }
+
+                function clampFloatingMenus() {
+                    try {
+                        var menus = document.querySelectorAll('[data-animate-dropdown="true"], [role="menu"]');
+                        var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+                        if (!vw) return;
+                        for (var i = 0; i < menus.length; i++) {
+                            var menu = menus[i];
+                            if (isElementHiddenByWhatsApp(menu)) continue;
+                            var rect = menu.getBoundingClientRect();
+                            if (rect.width < 20 || rect.height < 20) continue;
+                            if (rect.right > vw - 6) {
+                                var shift = rect.right - (vw - 6);
+                                var currLeft = parseFloat(window.getComputedStyle(menu).left);
+                                if (!isNaN(currLeft)) {
+                                    menu.style.left = Math.max(6, Math.round(currLeft - shift)) + 'px';
+                                    menu.style.right = 'auto';
+                                } else {
+                                    menu.style.right = '6px';
+                                }
+                            } else if (rect.left < 6) {
+                                menu.style.left = '6px';
+                            }
+                        }
                     } catch (e) {}
                 }
 
@@ -2067,6 +2202,12 @@ class BlobDownloaderBridge(
 
                         var hasOverlay = !!hasOpenDrawer || !!hasVisibleOverlayModal();
                         var showNativeBack = isNarrow && !!mainCol && !window.__yvForceChatList && !hasOverlay;
+                        if (isNarrow && mainPane && !window.__yvForceChatList) {
+                            fitMainMessageRows(mainPane);
+                        }
+                        if (isNarrow) {
+                            clampFloatingMenus();
+                        }
                         syncNativeBackButton(showNativeBack, mainPane);
                         if (window.$JS_INTERFACE_NAME) {
                             window.$JS_INTERFACE_NAME.onChatLayoutChanged(
@@ -2102,51 +2243,14 @@ class BlobDownloaderBridge(
                         setTimeout(updateResponsiveLayout, 400);
                         return;
                     }
-                    if (ev.target.closest('#pane-side') || ev.target.closest('[data-yv-role="side"]')) {
-                        var rowHit = ev.target.closest('[role="row"], [role="listitem"], [data-testid*="cell-frame" i], [data-id]');
-                        if (rowHit || !document.querySelector('#main')) {
+                    if (ev.target.closest('#pane-side') || ev.target.closest('[data-yv-role="side"]') || ev.target.closest('[data-yv-role="drawer"]')) {
+                        var isListControl = ev.target.closest('header, input, [role="tab"], [aria-label*="Back" i], [aria-label*="Close" i], [aria-label*="Search" i]');
+                        var rowHit = ev.target.closest('[role="row"], [role="listitem"], [role="option"], [data-testid*="cell-frame" i], [data-id], [tabindex="0"]');
+                        if ((!isListControl && rowHit) || !document.querySelector('#main')) {
                             window.__yvForceChatList = false;
                         }
                         setTimeout(updateResponsiveLayout, 70);
                         setTimeout(updateResponsiveLayout, 260);
-                    }
-                }, true);
-
-                // Long-press on any message/media/doc inside #main opens multi-select picker
-                var __yvLongPressTimer = null;
-                var __yvTouchStartX = 0;
-                var __yvTouchStartY = 0;
-                document.addEventListener('touchstart', function(ev) {
-                    if (__yvLongPressTimer) clearTimeout(__yvLongPressTimer);
-                    if (!ev.touches || ev.touches.length !== 1) return;
-                    var msg = ev.target && ev.target.closest ? ev.target.closest('#main [data-id], #main [role="row"]') : null;
-                    if (!msg) return;
-                    __yvTouchStartX = ev.touches[0].clientX;
-                    __yvTouchStartY = ev.touches[0].clientY;
-                    __yvLongPressTimer = setTimeout(function() {
-                        __yvLongPressTimer = null;
-                        window.__yvCollectChatItems && window.__yvCollectChatItems();
-                    }, 520);
-                }, true);
-                document.addEventListener('touchmove', function(ev) {
-                    if (!__yvLongPressTimer || !ev.touches || ev.touches.length !== 1) return;
-                    var dx = Math.abs(ev.touches[0].clientX - __yvTouchStartX);
-                    var dy = Math.abs(ev.touches[0].clientY - __yvTouchStartY);
-                    if (dx > 12 || dy > 12) {
-                        clearTimeout(__yvLongPressTimer);
-                        __yvLongPressTimer = null;
-                    }
-                }, true);
-                document.addEventListener('touchend', function() {
-                    if (__yvLongPressTimer) {
-                        clearTimeout(__yvLongPressTimer);
-                        __yvLongPressTimer = null;
-                    }
-                }, true);
-                document.addEventListener('touchcancel', function() {
-                    if (__yvLongPressTimer) {
-                        clearTimeout(__yvLongPressTimer);
-                        __yvLongPressTimer = null;
                     }
                 }, true);
 

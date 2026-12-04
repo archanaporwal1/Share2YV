@@ -1256,18 +1256,21 @@ class BlobDownloaderBridge(
                         ? 'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no'
                         : 'width=1024, initial-scale=0.5, maximum-scale=3.0, user-scalable=yes';
                     var meta = document.querySelector('meta[name="viewport"]');
-                    if (!meta) {
+                    var host = document.head || document.documentElement;
+                    if (!meta && host) {
                         meta = document.createElement('meta');
                         meta.name = 'viewport';
-                        document.head && document.head.appendChild(meta);
+                        host.appendChild(meta);
                     }
-                    if (meta.content !== desired) {
+                    if (meta && meta.content !== desired) {
                         meta.content = desired;
                     }
                 }
 
                 function ensureResponsiveStyleTag() {
                     if (document.getElementById('__yv_responsive_css')) return;
+                    var host = document.head || document.documentElement;
+                    if (!host) return;
                     var style = document.createElement('style');
                     style.id = '__yv_responsive_css';
                     style.textContent = `
@@ -1831,11 +1834,17 @@ class BlobDownloaderBridge(
                             min-width: 0 !important;
                             max-width: 100vw !important;
                             visibility: hidden !important;
+                            opacity: 0 !important;
                             pointer-events: none !important;
                             z-index: -1 !important;
                         }
+                        html.yv-mobile-fit [data-yv-role="splash"] *,
+                        html.yv-mobile-fit [data-yv-role="subhidden"] * {
+                            visibility: hidden !important;
+                            pointer-events: none !important;
+                        }
                     `;
-                    document.head && document.head.appendChild(style);
+                    host.appendChild(style);
                 }
 
                 function setRoleAttr(el, roleName) {
@@ -2088,10 +2097,12 @@ class BlobDownloaderBridge(
 
                 function hasRealDrawerControls(el) {
                     if (!el || !el.querySelector) return false;
+                    if (isIdleDesktopSplash(el)) return false;
                     return !!el.querySelector(
                         '#main footer, #main [contenteditable="true"], #main [role="textbox"], ' +
                         '#main [data-testid="conversation-panel-messages"], #main [role="application"], ' +
-                        '#pane-side, footer, input, textarea, [contenteditable="true"], [role="textbox"], ' +
+                        '#pane-side, footer, textarea, [contenteditable="true"], [role="textbox"], ' +
+                        'input:not([type="file"]):not([type="hidden"]), ' +
                         '[role="row"], [role="listitem"], [role="grid"], [role="list"], ' +
                         '[data-icon*="back" i], button [data-icon="x"], [role="button"] [data-icon="x"], ' +
                         'button [data-icon="x-alt"], [role="button"] [data-icon="x-alt"], ' +
@@ -2139,7 +2150,7 @@ class BlobDownloaderBridge(
 
                 function isIdleDesktopSplash(el) {
                     if (!el) return true;
-                    if (el.querySelector && el.querySelector('#pane-side, [role="textbox"], [contenteditable="true"], footer, input, textarea, [data-testid="conversation-panel-messages"], [role="application"]')) {
+                    if (el.querySelector && el.querySelector('#pane-side, [role="textbox"], [contenteditable="true"], textarea, input:not([type="file"]):not([type="hidden"]), [data-testid="conversation-panel-messages"]')) {
                         return false;
                     }
                     if (el.querySelector && el.querySelector('header [data-icon*="back" i], header [aria-label*="Back" i], [data-icon*="back" i], [data-testid*="back" i]')) {
@@ -2149,17 +2160,17 @@ class BlobDownloaderBridge(
                         return false;
                     }
                     var txt = (el.innerText || el.textContent || '').trim();
-                    var hasStrongIdleSplashText = /Download WhatsApp|WhatsApp for (Windows|Mac)|Get WhatsApp|download the (Windows|Mac) app|faster experience when you download|Get extra features like voice and video calling|Send and receive messages without keeping your phone online|Use WhatsApp on up to \d+ linked devices|Click on a contact to view|Your personal calls are end-to-end encrypted|Personal messages are end-to-end encrypted|Make calls from WhatsApp Web|Stay updated on topics|Discover channels|Share status updates|Create a community|Stay connected with a community|Select a chat|Welcome to WhatsApp/i.test(txt);
-                    var hasQuickActionHome = /Send document/i.test(txt) && /Add contact|Invite a friend/i.test(txt);
-                    if ((hasStrongIdleSplashText || hasQuickActionHome) && txt.length < 1500) {
+                    var hasStrongIdleSplashText = /Download WhatsApp|WhatsApp for (Windows|Mac)|Get WhatsApp|download the (Windows|Mac) app|faster experience when you download|Get extra features like voice and video calling|screen sharing and more|Send and receive messages without keeping your phone online|Use WhatsApp on up to \d+ linked devices|Click on a contact to view|Your personal calls are end-to-end encrypted|Personal messages are end-to-end encrypted|Make calls from WhatsApp Web|Stay updated on topics|Discover channels|Share status updates|Create a community|Stay connected with a community|Select a chat|Welcome to WhatsApp/i.test(txt);
+                    var hasQuickActionHome = (/Send document/i.test(txt) && (/Add contact|Invite a friend|Ask Meta AI/i.test(txt))) ||
+                        (/Add contact/i.test(txt) && /Invite a friend/i.test(txt));
+                    if ((hasStrongIdleSplashText || hasQuickActionHome) && txt.length < 1800) {
                         return true;
                     }
-                    var hasListRows = !!(el.querySelector && el.querySelector('[role="row"], [role="listitem"], [role="grid"], [role="list"]'));
-                    if (hasListRows) {
+                    if (el.querySelector && el.querySelector('footer, [role="application"], [role="row"], [role="listitem"], [role="grid"], [role="list"]')) {
                         return false;
                     }
                     var hasHeader = !!(el.querySelector && el.querySelector('header'));
-                    if (!hasHeader && !hasRealDrawerControls(el)) return true;
+                    if (!hasHeader && !el.querySelector('footer, [role="row"], [role="listitem"], [role="grid"], [role="list"]')) return true;
                     return false;
                 }
 
@@ -2249,6 +2260,10 @@ class BlobDownloaderBridge(
                         for (var k = 0; k < box.children.length; k++) {
                             var ch = box.children[k];
                             if (ch.getAttribute('data-yv-role') === 'promo') continue;
+                            if (isIdleDesktopSplash(ch)) {
+                                setRoleAttr(ch, 'splash');
+                                continue;
+                            }
                             if (isFullHeightPanel(ch, minPanelH)) {
                                 tallKids.push(ch);
                             }
@@ -2423,6 +2438,7 @@ class BlobDownloaderBridge(
                 function updateResponsiveLayout() {
                     window.__yvInLayoutUpdate = true;
                     try {
+                        window.__yvEnsureBridgeObservers && window.__yvEnsureBridgeObservers();
                         ensureViewportMeta(window.__yvAutoFit);
                         ensureResponsiveStyleTag();
                         var rootHtml = document.documentElement;

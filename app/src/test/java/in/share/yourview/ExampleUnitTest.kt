@@ -120,6 +120,12 @@ class ExampleUnitTest {
         assertTrue(js.contains("scheduleClearedCheck"))
         assertTrue(js.contains("__yvInLayoutUpdate"))
         assertTrue(js.contains("data-yv-has-nav"))
+        assertTrue(js.contains("data-yv-nav-root"))
+        assertTrue(js.contains("data-yv-main-header"))
+        assertTrue(js.contains("isElementVisibleInViewport"))
+        assertTrue(js.contains("__yvPreferSubOverMain"))
+        assertTrue(js.contains("__yvLastNotifiedLayoutKey"))
+        assertTrue(js.contains("takeRecords"))
 
         val escapedCall = `in`.share.yourview.webview.BlobDownloaderBridge.buildBridgeCallForUrl(
             "blob:https://web.whatsapp.com/123",

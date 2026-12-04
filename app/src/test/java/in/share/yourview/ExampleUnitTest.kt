@@ -114,6 +114,11 @@ class ExampleUnitTest {
         assertTrue(js.contains("hasAuthLocalStorageKeys"))
         assertTrue(js.contains("window.__yvCaptureSessionSnapshot"))
         assertTrue(js.contains("hasStrongIdleSplashText"))
+        assertTrue(js.contains("hasRealDrawerControls"))
+        assertTrue(js.contains("hasHorizontalSiblingColumn"))
+        assertTrue(js.contains("scheduleClearedCheck"))
+        assertTrue(js.contains("__yvInLayoutUpdate"))
+        assertTrue(js.contains("data-yv-has-nav"))
 
         val escapedCall = `in`.share.yourview.webview.BlobDownloaderBridge.buildBridgeCallForUrl(
             "blob:https://web.whatsapp.com/123",
@@ -208,5 +213,20 @@ class ExampleUnitTest {
         )
         assertTrue(domainLines[0].contains("Domain=.whatsapp.com"))
         assertFalse(domainLines[1].contains("Domain="))
+
+        val parsedPairs = `in`.share.yourview.data.WhatsAppSessionCacheStore.parseCookieHeaderPairs(
+            "wa_ul=tok=1; __Host-csrf=sec2; empty=; invalid"
+        )
+        assertEquals(listOf("wa_ul" to "tok=1", "__Host-csrf" to "sec2", "empty" to ""), parsedPairs)
+        assertTrue(
+            `in`.share.yourview.data.WhatsAppSessionCacheStore.hasAuthenticatedSessionKeys(
+                mapOf("WAToken1" to "\"abc\"")
+            )
+        )
+        assertFalse(
+            `in`.share.yourview.data.WhatsAppSessionCacheStore.hasAuthenticatedSessionKeys(
+                mapOf("WALangPref" to "\"en\"", "WAToken1" to "null")
+            )
+        )
     }
 }

@@ -253,12 +253,22 @@ class WhatsAppSessionCacheStore internal constructor(
             cookieManager.setAcceptCookie(true)
             snapshot.cookiesByUrl.forEach { (originUrl, rawCookieHeader) ->
                 val targetUrl = targetCookieOriginFor(originUrl)
-                buildSetCookieStrings(originUrl, rawCookieHeader).forEach { cookieLine ->
-                    cookieManager.setCookie(targetUrl, cookieLine)
-                    restoredAny = true
+                val existingNames = parseCookieHeaderPairs(cookieManager.getCookie(targetUrl))
+                    .map { it.first }
+                    .toSet()
+                val missingPairs = parseCookieHeaderPairs(rawCookieHeader)
+                    .filterNot { (name, _) -> name in existingNames }
+                if (missingPairs.isNotEmpty()) {
+                    val missingHeader = missingPairs.joinToString("; ") { (k, v) -> "$k=$v" }
+                    buildSetCookieStrings(originUrl, missingHeader).forEach { cookieLine ->
+                        cookieManager.setCookie(targetUrl, cookieLine)
+                        restoredAny = true
+                    }
                 }
             }
-            cookieManager.flush()
+            if (restoredAny) {
+                cookieManager.flush()
+            }
         }
         return restoredAny
     }

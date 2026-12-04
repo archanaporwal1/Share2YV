@@ -412,13 +412,37 @@ class BlobDownloaderBridge(
                 window.__yvEnsureBridgeObservers = function() {
                     try {
                         if (!window.__yvLayoutObserver && typeof MutationObserver !== 'undefined') {
-                            window.__yvLayoutObserver = new MutationObserver(function() {
-                                window.__yvScheduleLayoutUpdate && window.__yvScheduleLayoutUpdate();
+                            window.__yvLayoutObserver = new MutationObserver(function(mutations) {
+                                if (window.__yvInLayoutUpdate) return;
+                                var meaningful = false;
+                                for (var mi = 0; mi < mutations.length; mi++) {
+                                    var m = mutations[mi];
+                                    if (m.type === 'childList') {
+                                        if (m.target && (m.target.id === '__yv_responsive_css' || m.target.id === '__yv_native_back_btn')) continue;
+                                        meaningful = true;
+                                        break;
+                                    }
+                                    if (m.type === 'attributes') {
+                                        var attr = m.attributeName || '';
+                                        if (attr.indexOf('data-yv-') === 0 || attr === 'yv-mobile-fit') continue;
+                                        if (m.target && (m.target === document.documentElement || m.target.id === '__yv_native_back_btn' || m.target.id === '__yv_responsive_css')) continue;
+                                        meaningful = true;
+                                        break;
+                                    }
+                                }
+                                if (meaningful) {
+                                    window.__yvScheduleLayoutUpdate && window.__yvScheduleLayoutUpdate();
+                                }
                             });
                         }
-                        if (window.__yvLayoutObserver && document.body && !window.__yvObserverAttachedBody) {
+                        if (window.__yvLayoutObserver && document.body && window.__yvObserverAttachedBody !== document.body) {
                             window.__yvObserverAttachedBody = document.body;
-                            window.__yvLayoutObserver.observe(document.body, { childList: true, subtree: true });
+                            window.__yvLayoutObserver.observe(document.body, {
+                                childList: true,
+                                subtree: true,
+                                attributes: true,
+                                attributeFilter: ['class', 'style', 'hidden', 'aria-hidden']
+                            });
                         }
                         if (!window.__yvResizeObserver && typeof ResizeObserver !== 'undefined' && document.documentElement) {
                             window.__yvResizeObserver = new ResizeObserver(function() {
@@ -497,11 +521,27 @@ class BlobDownloaderBridge(
                         var origRemoveItem = Storage.prototype.removeItem;
                         var origClear = Storage.prototype.clear;
                         var scheduleSnapshot = function() {
+                            if (window.__yvSessionClearTimer) {
+                                clearTimeout(window.__yvSessionClearTimer);
+                                window.__yvSessionClearTimer = null;
+                            }
                             if (window.__yvSessionSaveTimer) clearTimeout(window.__yvSessionSaveTimer);
                             window.__yvSessionSaveTimer = setTimeout(function() {
                                 window.__yvSessionSaveTimer = null;
                                 captureSessionSnapshot(true);
                             }, 550);
+                        };
+                        var scheduleClearedCheck = function() {
+                            if (window.__yvSessionClearTimer) clearTimeout(window.__yvSessionClearTimer);
+                            window.__yvSessionClearTimer = setTimeout(function() {
+                                window.__yvSessionClearTimer = null;
+                                if (!hasAuthLocalStorageKeys() && !isLoggedInWorkspacePresent()) {
+                                    window.__yvWasLoggedInEver = false;
+                                    window.name = '__yvLoggedOut';
+                                    if (window.__yvSessionSaveTimer) clearTimeout(window.__yvSessionSaveTimer);
+                                    window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.onSessionStorageCleared();
+                                }
+                            }, 1500);
                         };
                         Storage.prototype.setItem = function(key, val) {
                             origSetItem.apply(this, arguments);
@@ -514,10 +554,7 @@ class BlobDownloaderBridge(
                             origRemoveItem.apply(this, arguments);
                             if (this === window.localStorage) {
                                 if (wasLogged && !hasAuthLocalStorageKeys() && !isLoggedInWorkspacePresent()) {
-                                    window.__yvWasLoggedInEver = false;
-                                    window.name = '__yvLoggedOut';
-                                    if (window.__yvSessionSaveTimer) clearTimeout(window.__yvSessionSaveTimer);
-                                    window.$JS_INTERFACE_NAME && window.$JS_INTERFACE_NAME.onSessionStorageCleared();
+                                    scheduleClearedCheck();
                                 } else {
                                     scheduleSnapshot();
                                 }
@@ -528,6 +565,7 @@ class BlobDownloaderBridge(
                             origClear.apply(this, arguments);
                             if (this === window.localStorage) {
                                 if (wasLogged) {
+                                    if (window.__yvSessionClearTimer) clearTimeout(window.__yvSessionClearTimer);
                                     window.__yvWasLoggedInEver = false;
                                     window.name = '__yvLoggedOut';
                                     if (window.__yvSessionSaveTimer) clearTimeout(window.__yvSessionSaveTimer);
@@ -1316,6 +1354,7 @@ class BlobDownloaderBridge(
                         }
                         html.yv-mobile-fit[data-yv-pane] #app,
                         html.yv-mobile-fit[data-yv-pane] #app > div,
+                        html.yv-mobile-fit[data-yv-pane] #app > div > div,
                         html.yv-mobile-fit[data-yv-pane] .app-wrapper-web,
                         html.yv-mobile-fit[data-yv-pane] [data-testid="app-wrapper"],
                         html.yv-mobile-fit[data-yv-pane] .two,
@@ -1369,6 +1408,10 @@ class BlobDownloaderBridge(
                             display: flex !important;
                             flex-direction: row !important;
                             overflow: hidden !important;
+                        }
+                        html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="content"][data-yv-has-nav="1"] {
+                            flex-direction: column !important;
+                            height: 100% !important;
                         }
                         html.yv-mobile-fit[data-yv-pane="chats"] [data-yv-role="side"] {
                             order: 1 !important;
@@ -1829,7 +1872,7 @@ class BlobDownloaderBridge(
                     return null;
                 }
 
-                function findWorkspaceNavRail() {
+                function findWorkspaceNavRail(paneSide) {
                     var bestEl = null;
                     var bestScore = 0;
                     var candidates = document.querySelectorAll('#app header, #app nav, #app [role="navigation"], #app [role="tablist"], header, nav');
@@ -1841,12 +1884,18 @@ class BlobDownloaderBridge(
                         var kwHits = 0;
                         for (var b = 0; b < btns.length; b++) {
                             var lbl = getNavButtonLabel(btns[b]);
-                            if (/chat|call|status|update|channel|communit|meta/i.test(lbl)) {
+                            if (/chat|call|status|update|channel|communit|meta|setting/i.test(lbl)) {
                                 kwHits++;
                             }
                         }
                         if (kwHits < 2) continue;
-                        var score = (el.tagName === 'HEADER' || el.tagName === 'NAV' ? 100 : 50) + kwHits * 30 + btns.length;
+                        // Avoid mistaking the horizontal Chats-pane top bar (<header> sitting directly above #pane-side) for the workspace nav rail
+                        var er = el.getBoundingClientRect();
+                        if (paneSide && el.parentElement && el.parentElement.contains(paneSide) && er.width > 140 && er.height > 20 && er.height < 110) {
+                            continue;
+                        }
+                        var isVerticalRail = er.height > 240 && er.width > 0 && er.width < 110;
+                        var score = (el.tagName === 'HEADER' || el.tagName === 'NAV' ? 100 : 50) + kwHits * 30 + btns.length + (isVerticalRail ? 120 : 0);
                         if (score > bestScore) {
                             bestScore = score;
                             bestEl = el;
@@ -1855,17 +1904,41 @@ class BlobDownloaderBridge(
                     return bestEl;
                 }
 
-                function findWorkspaceShellFromNav(navEl) {
+                function hasHorizontalSiblingColumn(el) {
+                    var parent = el && el.parentElement;
+                    if (!parent || parent === document.body || parent === document.documentElement) return false;
+                    if (parent.children.length < 2) return false;
+                    var st = window.getComputedStyle(parent);
+                    var isHorizFlex = (st.display === 'flex' || st.display === 'inline-flex') &&
+                        (st.flexDirection === 'row' || st.flexDirection === 'row-reverse');
+                    var isGrid = st.display === 'grid' || st.display === 'inline-grid';
+                    if (!isHorizFlex && !isGrid && !parent.classList.contains('two')) return false;
+                    var er = el.getBoundingClientRect();
+                    for (var i = 0; i < parent.children.length; i++) {
+                        var sib = parent.children[i];
+                        if (sib === el || isPortalOrEmptyMount(sib) || isElementHiddenByWhatsApp(sib)) continue;
+                        var sr = sib.getBoundingClientRect();
+                        if (sr.width > 120 && sr.height >= Math.max(200, window.innerHeight * 0.35) && (sr.left >= er.right - 24 || er.left >= sr.right - 24)) {
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                function findWorkspaceShellFromNav(navEl, paneSide, mainPane) {
                     if (!navEl) return null;
                     var curr = navEl;
                     var best = null;
                     while (curr && curr.parentElement && curr.parentElement !== document.body && curr.parentElement !== document.documentElement) {
+                        if (curr === paneSide || (paneSide && curr.contains(paneSide)) || (mainPane && curr.contains(mainPane))) {
+                            break;
+                        }
                         var parent = curr.parentElement;
                         if (parent.children.length >= 2) {
                             var hasContentSibling = false;
                             for (var i = 0; i < parent.children.length; i++) {
                                 var sib = parent.children[i];
-                                if (sib === curr) continue;
+                                if (sib === curr || isPortalOrEmptyMount(sib)) continue;
                                 var r = sib.getBoundingClientRect();
                                 var hasContent = !!(sib.querySelector && sib.querySelector('#pane-side, #main, input, [role="row"], [role="listitem"], [role="textbox"], header'));
                                 if ((r.height >= Math.max(200, window.innerHeight * 0.35) && r.width > 40) || hasContent) {
@@ -1874,13 +1947,28 @@ class BlobDownloaderBridge(
                                 }
                             }
                             if (hasContentSibling) {
-                                best = { shell: parent, navCol: curr };
-                                if (parent.classList.contains('two') || parent.children.length >= 3) {
-                                    return best;
-                                }
                                 var st = window.getComputedStyle(parent);
-                                if (st.display === 'flex' || st.display === 'inline-flex' || st.display === 'grid' || st.display === 'inline-grid') {
-                                    return best;
+                                var isHorizOrGrid = ((st.display === 'flex' || st.display === 'inline-flex') &&
+                                    (st.flexDirection === 'row' || st.flexDirection === 'row-reverse')) ||
+                                    st.display === 'grid' || st.display === 'inline-grid';
+                                var containsRequired = (!paneSide || parent.contains(paneSide)) && (!mainPane || parent.contains(mainPane));
+                                var wrapsContentHost = false;
+                                if (isHorizOrGrid || parent.classList.contains('two')) {
+                                    best = { shell: parent, navCol: curr };
+                                    if (containsRequired && !hasHorizontalSiblingColumn(parent)) {
+                                        return best;
+                                    }
+                                } else if (!best && (st.display === 'flex' || st.display === 'inline-flex') && containsRequired && !hasHorizontalSiblingColumn(parent)) {
+                                    for (var k = 0; k < parent.children.length; k++) {
+                                        var ck = parent.children[k];
+                                        if (ck !== curr && ck.children && ck.children.length >= 2) {
+                                            wrapsContentHost = true;
+                                            break;
+                                        }
+                                    }
+                                    if (wrapsContentHost) {
+                                        best = { shell: parent, navCol: curr };
+                                    }
                                 }
                             }
                         }
@@ -1891,6 +1979,7 @@ class BlobDownloaderBridge(
 
                 function findHorizontalShellFromSide(paneSide, navEl) {
                     var curr = paneSide;
+                    var best = null;
                     while (curr && curr.parentElement && curr.parentElement !== document.body && curr.parentElement !== document.documentElement) {
                         var parent = curr.parentElement;
                         if (navEl && !parent.contains(navEl)) {
@@ -1903,12 +1992,26 @@ class BlobDownloaderBridge(
                                 (style.flexDirection === 'row' || style.flexDirection === 'row-reverse');
                             var isGrid = style.display === 'grid' || style.display === 'inline-grid';
                             if (isHorizFlex || isGrid || parent.classList.contains('two')) {
-                                return { shell: parent, sideCol: curr };
+                                var cr = curr.getBoundingClientRect();
+                                var hasRightSibling = false;
+                                for (var i = 0; i < parent.children.length; i++) {
+                                    var sib = parent.children[i];
+                                    if (sib === curr || isPortalOrEmptyMount(sib) || isElementHiddenByWhatsApp(sib)) continue;
+                                    var sr = sib.getBoundingClientRect();
+                                    if (sr.width > 120 && sr.height >= Math.max(200, window.innerHeight * 0.35) && sr.left >= cr.right - 24) {
+                                        hasRightSibling = true;
+                                        break;
+                                    }
+                                }
+                                best = { shell: parent, sideCol: curr };
+                                if (hasRightSibling || parent.classList.contains('two')) {
+                                    return best;
+                                }
                             }
                         }
                         curr = parent;
                     }
-                    return null;
+                    return best;
                 }
 
                 function tagWindowsDownloadPromo(sideCol, paneSide) {
@@ -1946,6 +2049,10 @@ class BlobDownloaderBridge(
                     for (var ns = 0; ns < oldNavSeps.length; ns++) {
                         oldNavSeps[ns].removeAttribute('data-yv-nav-sep');
                     }
+                    var oldHasNav = document.querySelectorAll('[data-yv-has-nav]');
+                    for (var hn = 0; hn < oldHasNav.length; hn++) {
+                        oldHasNav[hn].removeAttribute('data-yv-has-nav');
+                    }
                 }
 
                 function clearSubRolesInside(container, keepMap) {
@@ -1979,10 +2086,20 @@ class BlobDownloaderBridge(
                     return false;
                 }
 
+                function hasRealDrawerControls(el) {
+                    if (!el || !el.querySelector) return false;
+                    return !!el.querySelector(
+                        '#main, #pane-side, footer, input, textarea, [contenteditable="true"], [role="textbox"], ' +
+                        '[role="row"], [role="listitem"], [role="grid"], [role="list"], ' +
+                        '[data-icon*="back" i], [data-icon="x"], [data-icon="x-alt"], [data-icon="close"], ' +
+                        '[aria-label*="Back" i], [aria-label*="Close" i], [data-testid*="back" i], [data-testid*="close" i]'
+                    );
+                }
+
                 function isActiveDrawerCandidate(el, paneSide) {
                     if (!el || isPortalOrEmptyMount(el) || isElementHiddenByWhatsApp(el) || isIdleDesktopSplash(el)) return false;
                     if (paneSide && (el === paneSide || el.contains(paneSide))) return false;
-                    return !!(el.querySelector && el.querySelector('header, button, [role="button"], [role="row"], [role="listitem"], [role="textbox"], [contenteditable="true"], input, img, video'));
+                    return hasRealDrawerControls(el);
                 }
 
                 function ensureOpaqueDrawerSurface(drawerEl) {
@@ -2017,25 +2134,23 @@ class BlobDownloaderBridge(
 
                 function isIdleDesktopSplash(el) {
                     if (!el) return true;
-                    if (el.querySelector && el.querySelector('#main, #pane-side, [role="textbox"], [contenteditable="true"], footer, input')) {
+                    if (el.querySelector && el.querySelector('#main, #pane-side, [role="textbox"], [contenteditable="true"], footer, input, textarea')) {
                         return false;
                     }
-                    if (el.querySelector && el.querySelector('header [data-icon*="back" i], header [aria-label*="Back" i], [data-icon*="back" i]')) {
+                    if (el.querySelector && el.querySelector('header [data-icon*="back" i], header [aria-label*="Back" i], [data-icon*="back" i], [data-testid*="back" i]')) {
+                        return false;
+                    }
+                    var hasListRows = !!(el.querySelector && el.querySelector('[role="row"], [role="listitem"], [role="grid"], [role="list"]'));
+                    if (hasListRows || (el.querySelector && el.querySelector('[data-icon="x"], [data-icon="x-alt"], [data-icon="close"]'))) {
                         return false;
                     }
                     var txt = (el.innerText || el.textContent || '').trim();
-                    var hasStrongIdleSplashText = /Download WhatsApp for (Windows|Mac)|Get extra features like voice and video calling|Send and receive messages without keeping your phone online|Use WhatsApp on up to \d+ linked devices|Click on a contact to view|Your personal calls are end-to-end encrypted|Make calls from WhatsApp Web|Stay updated on topics|Discover channels|Share status updates|Create a community|Stay connected with a community/i.test(txt);
-                    if (hasStrongIdleSplashText && txt.length < 700) {
+                    var hasStrongIdleSplashText = /Download WhatsApp|WhatsApp for (Windows|Mac)|Get WhatsApp|download the (Windows|Mac) app|faster experience when you download|Get extra features like voice and video calling|Send and receive messages without keeping your phone online|Use WhatsApp on up to \d+ linked devices|Click on a contact to view|Your personal calls are end-to-end encrypted|Personal messages are end-to-end encrypted|Make calls from WhatsApp Web|Stay updated on topics|Discover channels|Share status updates|Create a community|Stay connected with a community|Select a chat|Welcome to WhatsApp/i.test(txt);
+                    if (hasStrongIdleSplashText && txt.length < 1500) {
                         return true;
                     }
-                    if (el.querySelector && el.querySelector('[role="row"], [role="listitem"], [role="gridcell"], [data-icon="x"], [data-icon="x-alt"]')) {
-                        return false;
-                    }
-                    var hasIdleText = /Download WhatsApp|Get WhatsApp for|End-to-end encrypted|Select a chat/i.test(txt);
                     var hasHeader = !!(el.querySelector && el.querySelector('header'));
-                    if (hasIdleText && !hasHeader) return true;
-                    var hasInteractiveAction = !!(el.querySelector && el.querySelector('button, [role="button"], a[href], img, video'));
-                    if (!hasInteractiveAction && !hasHeader && txt.length < 320) return true;
+                    if (!hasHeader && !hasRealDrawerControls(el)) return true;
                     return false;
                 }
 
@@ -2297,6 +2412,7 @@ class BlobDownloaderBridge(
                 }
 
                 function updateResponsiveLayout() {
+                    window.__yvInLayoutUpdate = true;
                     try {
                         ensureViewportMeta(window.__yvAutoFit);
                         ensureResponsiveStyleTag();
@@ -2328,11 +2444,15 @@ class BlobDownloaderBridge(
                         }
 
                         var paneSide = document.querySelector('#pane-side');
-                        var mainPane = document.querySelector('#main');
-                        var navEl = findWorkspaceNavRail();
+                        var rawMainPane = document.querySelector('#main');
+                        var mainPane = (rawMainPane && !isIdleDesktopSplash(rawMainPane) && !isElementHiddenByWhatsApp(rawMainPane))
+                            ? rawMainPane
+                            : null;
+                        var navEl = findWorkspaceNavRail(paneSide);
 
                         // If neither #pane-side, #main, nor logged-in workspace nav exists, we are on QR / Phone Linking / Loading screen
                         if (!paneSide && !mainPane && !navEl) {
+                            window.__yvWasLoggedInWorkspace = false;
                             clearDynamicRoles();
                             rootHtml.removeAttribute('data-yv-pane');
                             rootHtml.setAttribute('data-yv-login', '1');
@@ -2340,6 +2460,13 @@ class BlobDownloaderBridge(
                                 window.$JS_INTERFACE_NAME.onChatLayoutChanged(false, false);
                             }
                             return;
+                        }
+
+                        if (!window.__yvWasLoggedInWorkspace) {
+                            window.__yvWasLoggedInWorkspace = true;
+                            setTimeout(scheduleLayoutUpdate, 120);
+                            setTimeout(scheduleLayoutUpdate, 500);
+                            setTimeout(scheduleLayoutUpdate, 1200);
                         }
 
                         rootHtml.removeAttribute('data-yv-login');
@@ -2350,22 +2477,40 @@ class BlobDownloaderBridge(
                         var mainCol = null;
                         var bestNav = null;
 
-                        var navResult = findWorkspaceShellFromNav(navEl);
+                        var navResult = findWorkspaceShellFromNav(navEl, paneSide, mainPane);
                         if (navResult) {
                             shell = navResult.shell;
                             bestNav = navResult.navCol;
-                        } else if (paneSide && mainPane) {
+                        }
+                        if (paneSide && (!shell || !shell.contains(paneSide) || (mainPane && !shell.contains(mainPane)) || hasHorizontalSiblingColumn(shell))) {
+                            var horizShell = findHorizontalShellFromSide(paneSide, null);
+                            if (horizShell) {
+                                shell = horizShell.shell;
+                                sideCol = horizShell.sideCol;
+                                bestNav = navEl ? findDirectChildContaining(shell, navEl) : null;
+                                if (bestNav && bestNav === sideCol) bestNav = null;
+                            }
+                        }
+                        if (!shell && paneSide && mainPane) {
                             var lca = findLowestCommonAncestor(paneSide, mainPane);
                             if (lca) {
                                 shell = lca;
                                 sideCol = findDirectChildContaining(shell, paneSide);
                                 mainCol = findDirectChildContaining(shell, mainPane);
                             }
-                        } else if (paneSide) {
+                        } else if (!shell && paneSide) {
                             var found = findHorizontalShellFromSide(paneSide, navEl);
                             if (found) {
                                 shell = found.shell;
                                 sideCol = found.sideCol;
+                            } else if (navEl) {
+                                var navLca = findLowestCommonAncestor(paneSide, navEl);
+                                if (navLca && navLca !== document.body && navLca !== document.documentElement) {
+                                    shell = navLca;
+                                    sideCol = findDirectChildContaining(shell, paneSide);
+                                    bestNav = findDirectChildContaining(shell, navEl);
+                                    if (bestNav && bestNav === sideCol) bestNav = null;
+                                }
                             }
                         }
 
@@ -2379,10 +2524,14 @@ class BlobDownloaderBridge(
                         var hasNonPaneSideSub = false;
                         var hasOpenDrawer = false;
                         var nestedRightDrawers = [];
+                        var leftNavHost = null;
 
                         if (shell) {
                             if (!bestNav && navEl) {
-                                bestNav = findDirectChildContaining(shell, navEl);
+                                var candNavCol = findDirectChildContaining(shell, navEl);
+                                if (candNavCol && (!paneSide || !candNavCol.contains(paneSide)) && (!mainPane || !candNavCol.contains(mainPane))) {
+                                    bestNav = candNavCol;
+                                }
                             }
 
                             // Check if shell has a single content wrapper sibling next to bestNav that wraps both side and main
@@ -2411,12 +2560,26 @@ class BlobDownloaderBridge(
                                 mainCol = null;
                             }
 
+                            // Unwrap if sideCol wraps BOTH navEl and paneSide side-by-side inside a shared left wrapper
+                            if (sideCol && navEl && !bestNav && sideCol.contains(navEl)) {
+                                var lcaNavSide = findLowestCommonAncestor(paneSide, navEl);
+                                if (lcaNavSide && sideCol.contains(lcaNavSide)) {
+                                    var innerNavCol = findDirectChildContaining(lcaNavSide, navEl);
+                                    var innerSideCol = findDirectChildContaining(lcaNavSide, paneSide);
+                                    if (innerNavCol && innerSideCol && innerNavCol !== innerSideCol) {
+                                        leftNavHost = lcaNavSide;
+                                        bestNav = innerNavCol;
+                                        sideCol = innerSideCol;
+                                    }
+                                }
+                            }
+
                             var activeTab = detectSelectedNavTab(bestNav || navEl);
                             var paneKids = paneRoot.children;
                             var activeDrawers = [];
                             for (var s = 0; s < paneKids.length; s++) {
                                 var sc = paneKids[s];
-                                if (sc === bestNav || sc === mainCol) continue;
+                                if (sc === bestNav || sc === mainCol || (leftNavHost && sc.contains(leftNavHost))) continue;
                                 if (isPortalOrEmptyMount(sc) || isElementHiddenByWhatsApp(sc)) continue;
                                 if (!isIdleDesktopSplash(sc)) {
                                     activeDrawers.push(sc);
@@ -2428,7 +2591,7 @@ class BlobDownloaderBridge(
                                 for (var ad = activeDrawers.length - 1; ad >= 0; ad--) {
                                     var dEl = activeDrawers[ad];
                                     if (!paneSide || !dEl.contains(paneSide)) {
-                                        if (!isConversationDetailPanel(dEl, paneSide)) {
+                                        if (!isConversationDetailPanel(dEl, paneSide) && hasRealDrawerControls(dEl)) {
                                             nonPaneSideDrawer = dEl;
                                             break;
                                         }
@@ -2468,8 +2631,10 @@ class BlobDownloaderBridge(
                                 clearDynamicRoles();
                                 shell.setAttribute('data-yv-shell', '1');
                             }
+                            var assignedRoles = [];
                             if (bestNav) {
                                 setRoleAttr(bestNav, 'nav');
+                                assignedRoles.push(bestNav);
                                 var navBtns = bestNav.querySelectorAll('button, [role="button"], [role="tab"]');
                                 for (var nb = 0; nb < navBtns.length; nb++) {
                                     var ancestor = navBtns[nb].parentElement;
@@ -2483,33 +2648,63 @@ class BlobDownloaderBridge(
                                     navSeps[nsp].setAttribute('data-yv-nav-sep', '1');
                                 }
                             }
-                            if (contentHost) setRoleAttr(contentHost, 'content');
-                            if (sideCol) setRoleAttr(sideCol, 'side');
-                            if (mainCol) setRoleAttr(mainCol, 'main');
+                            if (leftNavHost) {
+                                setRoleAttr(leftNavHost, 'content');
+                                leftNavHost.setAttribute('data-yv-has-nav', '1');
+                                assignedRoles.push(leftNavHost);
+                            } else if (contentHost) {
+                                setRoleAttr(contentHost, 'content');
+                                contentHost.removeAttribute('data-yv-has-nav');
+                                assignedRoles.push(contentHost);
+                            }
+                            if (sideCol) {
+                                setRoleAttr(sideCol, 'side');
+                                assignedRoles.push(sideCol);
+                            }
+                            if (mainCol) {
+                                setRoleAttr(mainCol, 'main');
+                                assignedRoles.push(mainCol);
+                            }
 
                             var hostKids = contentHost ? contentHost.children : shell.children;
                             for (var ck = 0; ck < hostKids.length; ck++) {
                                 var cChild = hostKids[ck];
-                                if (cChild === bestNav || cChild === sideCol || cChild === mainCol) continue;
+                                if (cChild === bestNav || cChild === sideCol || cChild === mainCol || cChild === leftNavHost || (leftNavHost && cChild.contains(leftNavHost))) continue;
                                 if (isPortalOrEmptyMount(cChild)) {
                                     if (cChild.hasAttribute('data-yv-role')) {
                                         cChild.removeAttribute('data-yv-role');
                                     }
                                     continue;
                                 }
-                                if (isActiveDrawerCandidate(cChild, paneSide)) {
+                                if (isIdleDesktopSplash(cChild)) {
+                                    if (sideCol || mainCol) {
+                                        setRoleAttr(cChild, 'splash');
+                                        assignedRoles.push(cChild);
+                                    }
+                                } else if (isActiveDrawerCandidate(cChild, paneSide)) {
                                     setRoleAttr(cChild, 'drawer');
                                     ensureOpaqueDrawerSurface(cChild);
+                                    assignedRoles.push(cChild);
                                     hasOpenDrawer = true;
-                                } else if (isIdleDesktopSplash(cChild)) {
-                                    setRoleAttr(cChild, 'splash');
                                 }
                             }
 
                             for (var nd = 0; nd < nestedRightDrawers.length; nd++) {
                                 setRoleAttr(nestedRightDrawers[nd], 'drawer');
                                 ensureOpaqueDrawerSurface(nestedRightDrawers[nd]);
+                                assignedRoles.push(nestedRightDrawers[nd]);
                                 hasOpenDrawer = true;
+                            }
+
+                            var existingTopRoles = document.querySelectorAll('[data-yv-role]');
+                            for (var tr = 0; tr < existingTopRoles.length; tr++) {
+                                var rEl = existingTopRoles[tr];
+                                var rName = rEl.getAttribute('data-yv-role');
+                                if (rName === 'subactive' || rName === 'subhidden' || rName === 'promo') continue;
+                                if (assignedRoles.indexOf(rEl) === -1) {
+                                    rEl.removeAttribute('data-yv-role');
+                                    rEl.removeAttribute('data-yv-has-nav');
+                                }
                             }
 
                             if (sideCol) {
@@ -2544,7 +2739,9 @@ class BlobDownloaderBridge(
                             window.__yvLoginCapturedOnce = true;
                             captureSessionSnapshot(true);
                         }
-                    } catch (e) {}
+                    } catch (e) {} finally {
+                        window.__yvInLayoutUpdate = false;
+                    }
                 }
 
                 function scheduleLayoutUpdate() {

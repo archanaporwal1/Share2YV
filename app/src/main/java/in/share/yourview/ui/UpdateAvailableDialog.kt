@@ -97,6 +97,12 @@ fun UpdateAvailableDialog(
                     style = MaterialTheme.typography.bodyMedium,
                     color = YvMuted
                 )
+
+                Text(
+                    text = stringResource(R.string.update_browser_note),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = YvMuted
+                )
             }
         },
         confirmButton = {

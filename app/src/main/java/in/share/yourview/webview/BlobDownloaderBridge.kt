@@ -2089,10 +2089,15 @@ class BlobDownloaderBridge(
                 function hasRealDrawerControls(el) {
                     if (!el || !el.querySelector) return false;
                     return !!el.querySelector(
-                        '#main, #pane-side, footer, input, textarea, [contenteditable="true"], [role="textbox"], ' +
+                        '#main footer, #main [contenteditable="true"], #main [role="textbox"], ' +
+                        '#main [data-testid="conversation-panel-messages"], #main [role="application"], ' +
+                        '#pane-side, footer, input, textarea, [contenteditable="true"], [role="textbox"], ' +
                         '[role="row"], [role="listitem"], [role="grid"], [role="list"], ' +
-                        '[data-icon*="back" i], [data-icon="x"], [data-icon="x-alt"], [data-icon="close"], ' +
-                        '[aria-label*="Back" i], [aria-label*="Close" i], [data-testid*="back" i], [data-testid*="close" i]'
+                        '[data-icon*="back" i], button [data-icon="x"], [role="button"] [data-icon="x"], ' +
+                        'button [data-icon="x-alt"], [role="button"] [data-icon="x-alt"], ' +
+                        'button [data-icon="close"], [role="button"] [data-icon="close"], ' +
+                        '[aria-label*="Back" i], button[aria-label*="Close" i], [role="button"][aria-label*="Close" i], ' +
+                        '[data-testid*="back" i], button[data-testid*="close" i], [role="button"][data-testid*="close" i]'
                     );
                 }
 
@@ -2123,7 +2128,7 @@ class BlobDownloaderBridge(
                     for (var i = 0; i < modals.length; i++) {
                         var m = modals[i];
                         if (m.getAttribute('data-yv-role') === 'splash') continue;
-                        if (isElementHiddenByWhatsApp(m)) continue;
+                        if (isElementHiddenByWhatsApp(m) || isIdleDesktopSplash(m)) continue;
                         var r = m.getBoundingClientRect();
                         if (r.height > 80 && r.width > 100 && (m.querySelector('button, [role="button"], input, [contenteditable="true"], img, video') || (m.innerText || '').trim().length > 0)) {
                             return m;
@@ -2134,20 +2139,24 @@ class BlobDownloaderBridge(
 
                 function isIdleDesktopSplash(el) {
                     if (!el) return true;
-                    if (el.querySelector && el.querySelector('#main, #pane-side, [role="textbox"], [contenteditable="true"], footer, input, textarea')) {
+                    if (el.querySelector && el.querySelector('#pane-side, [role="textbox"], [contenteditable="true"], footer, input, textarea, [data-testid="conversation-panel-messages"], [role="application"]')) {
                         return false;
                     }
                     if (el.querySelector && el.querySelector('header [data-icon*="back" i], header [aria-label*="Back" i], [data-icon*="back" i], [data-testid*="back" i]')) {
                         return false;
                     }
-                    var hasListRows = !!(el.querySelector && el.querySelector('[role="row"], [role="listitem"], [role="grid"], [role="list"]'));
-                    if (hasListRows || (el.querySelector && el.querySelector('[data-icon="x"], [data-icon="x-alt"], [data-icon="close"]'))) {
+                    if (el.querySelector && el.querySelector('button[aria-label*="Close" i], [role="button"][aria-label*="Close" i], button [data-icon="x"], [role="button"] [data-icon="x"], button [data-icon="x-alt"], [role="button"] [data-icon="x-alt"], button [data-icon="close"], [role="button"] [data-icon="close"]')) {
                         return false;
                     }
                     var txt = (el.innerText || el.textContent || '').trim();
                     var hasStrongIdleSplashText = /Download WhatsApp|WhatsApp for (Windows|Mac)|Get WhatsApp|download the (Windows|Mac) app|faster experience when you download|Get extra features like voice and video calling|Send and receive messages without keeping your phone online|Use WhatsApp on up to \d+ linked devices|Click on a contact to view|Your personal calls are end-to-end encrypted|Personal messages are end-to-end encrypted|Make calls from WhatsApp Web|Stay updated on topics|Discover channels|Share status updates|Create a community|Stay connected with a community|Select a chat|Welcome to WhatsApp/i.test(txt);
-                    if (hasStrongIdleSplashText && txt.length < 1500) {
+                    var hasQuickActionHome = /Send document/i.test(txt) && /Add contact|Invite a friend/i.test(txt);
+                    if ((hasStrongIdleSplashText || hasQuickActionHome) && txt.length < 1500) {
                         return true;
+                    }
+                    var hasListRows = !!(el.querySelector && el.querySelector('[role="row"], [role="listitem"], [role="grid"], [role="list"]'));
+                    if (hasListRows) {
+                        return false;
                     }
                     var hasHeader = !!(el.querySelector && el.querySelector('header'));
                     if (!hasHeader && !hasRealDrawerControls(el)) return true;
@@ -2666,26 +2675,29 @@ class BlobDownloaderBridge(
                                 assignedRoles.push(mainCol);
                             }
 
-                            var hostKids = contentHost ? contentHost.children : shell.children;
-                            for (var ck = 0; ck < hostKids.length; ck++) {
-                                var cChild = hostKids[ck];
-                                if (cChild === bestNav || cChild === sideCol || cChild === mainCol || cChild === leftNavHost || (leftNavHost && cChild.contains(leftNavHost))) continue;
-                                if (isPortalOrEmptyMount(cChild)) {
-                                    if (cChild.hasAttribute('data-yv-role')) {
-                                        cChild.removeAttribute('data-yv-role');
+                            var hostLists = contentHost ? [contentHost.children, shell.children] : [shell.children];
+                            for (var hl = 0; hl < hostLists.length; hl++) {
+                                var hostKids = hostLists[hl];
+                                for (var ck = 0; ck < hostKids.length; ck++) {
+                                    var cChild = hostKids[ck];
+                                    if (cChild === bestNav || cChild === sideCol || cChild === mainCol || cChild === contentHost || cChild === leftNavHost || (leftNavHost && cChild.contains(leftNavHost))) continue;
+                                    if (isPortalOrEmptyMount(cChild)) {
+                                        if (cChild.hasAttribute('data-yv-role')) {
+                                            cChild.removeAttribute('data-yv-role');
+                                        }
+                                        continue;
                                     }
-                                    continue;
-                                }
-                                if (isIdleDesktopSplash(cChild)) {
-                                    if (sideCol || mainCol) {
-                                        setRoleAttr(cChild, 'splash');
+                                    if (isIdleDesktopSplash(cChild)) {
+                                        if (sideCol || mainCol) {
+                                            setRoleAttr(cChild, 'splash');
+                                            assignedRoles.push(cChild);
+                                        }
+                                    } else if (hl === 0 && isActiveDrawerCandidate(cChild, paneSide)) {
+                                        setRoleAttr(cChild, 'drawer');
+                                        ensureOpaqueDrawerSurface(cChild);
                                         assignedRoles.push(cChild);
+                                        hasOpenDrawer = true;
                                     }
-                                } else if (isActiveDrawerCandidate(cChild, paneSide)) {
-                                    setRoleAttr(cChild, 'drawer');
-                                    ensureOpaqueDrawerSurface(cChild);
-                                    assignedRoles.push(cChild);
-                                    hasOpenDrawer = true;
                                 }
                             }
 

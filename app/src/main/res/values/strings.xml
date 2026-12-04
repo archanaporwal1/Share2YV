@@ -89,12 +89,13 @@
     <!-- In-App Auto-Updater -->
     <string name="update_dialog_title">New Share2YV Version Available</string>
     <string name="update_version_transition">v%1$s  →  v%2$s</string>
-    <string name="update_now_btn">Update Now</string>
+    <string name="update_now_btn">Download Update</string>
     <string name="update_later_btn">Later</string>
+    <string name="update_browser_note">Opens the signed APK download in your browser for safe installation.</string>
     <string name="update_channel_name">App Updates</string>
     <string name="update_channel_desc">Alerts when a newer Share2YV version is built on GitHub or finishes updating</string>
     <string name="update_available_notif_title">Share2YV v%1$s Available</string>
-    <string name="update_available_notif_body">A newer signed APK release is ready. Tap to update Share2YV.</string>
+    <string name="update_available_notif_body">A newer signed APK release is ready. Tap to download.</string>
     <string name="update_check_btn_desc">Check for app updates</string>
     <string name="update_installed_title">Share2YV updated to v%1$s</string>
     <string name="update_installed_body">Tap to reopen Share2YV and resume sending files.</string>

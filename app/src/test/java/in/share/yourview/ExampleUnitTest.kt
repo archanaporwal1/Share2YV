@@ -114,6 +114,7 @@ class ExampleUnitTest {
         assertTrue(js.contains("hasAuthLocalStorageKeys"))
         assertTrue(js.contains("window.__yvCaptureSessionSnapshot"))
         assertTrue(js.contains("hasStrongIdleSplashText"))
+        assertTrue(js.contains("hasQuickActionHome"))
         assertTrue(js.contains("hasRealDrawerControls"))
         assertTrue(js.contains("hasHorizontalSiblingColumn"))
         assertTrue(js.contains("scheduleClearedCheck"))

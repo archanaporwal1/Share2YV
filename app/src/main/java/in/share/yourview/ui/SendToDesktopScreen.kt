@@ -1,9 +1,11 @@
 package `in`.share.yourview.ui
 
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -28,16 +30,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.ContentPasteGo
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.material.icons.filled.LinkOff
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.SystemUpdateAlt
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -71,6 +76,9 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import `in`.share.yourview.BuildConfig
 import `in`.share.yourview.ConnectionState
 import `in`.share.yourview.R
@@ -80,20 +88,7 @@ import `in`.share.yourview.data.ShareStagingHelper
 import `in`.share.yourview.data.TransferRecordEntity
 import `in`.share.yourview.data.TransferStatus
 import `in`.share.yourview.ui.theme.JetBrainsMonoFontFamily
-import `in`.share.yourview.ui.theme.YvBackground
-import `in`.share.yourview.ui.theme.YvBorder
-import `in`.share.yourview.ui.theme.YvErrorBg
-import `in`.share.yourview.ui.theme.YvErrorInk
-import `in`.share.yourview.ui.theme.YvInk
-import `in`.share.yourview.ui.theme.YvMuted
-import `in`.share.yourview.ui.theme.YvPrimary
-import `in`.share.yourview.ui.theme.YvPrimaryDark
-import `in`.share.yourview.ui.theme.YvSoftAccent
-import `in`.share.yourview.ui.theme.YvSuccessBg
-import `in`.share.yourview.ui.theme.YvSuccessInk
-import `in`.share.yourview.ui.theme.YvSurface
-import `in`.share.yourview.ui.theme.YvWarningBg
-import `in`.share.yourview.ui.theme.YvWarningInk
+import `in`.share.yourview.ui.theme.YvTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,9 +98,12 @@ fun SendToDesktopScreen(
     uiState: ShareUiState,
     onPinInputChanged: (String) -> Unit,
     onPairPinClicked: () -> Unit,
+    onUnpairPinClicked: () -> Unit,
     onRecentPinClicked: (String) -> Unit,
     onRefreshHeartbeat: () -> Unit,
     onCheckForUpdates: () -> Unit,
+    onToggleDarkMode: () -> Unit,
+    onOpenHelpLegal: (LegalTab) -> Unit,
     onOpenQrScanner: () -> Unit,
     onFilesPicked: (List<android.net.Uri>) -> Unit,
     onSendClipboardText: (String?) -> Unit,
@@ -115,6 +113,7 @@ fun SendToDesktopScreen(
     onClearCompleted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = YvTheme.colors
     val clipboardManager = LocalClipboardManager.current
     val focusManager = LocalFocusManager.current
 
@@ -137,7 +136,7 @@ fun SendToDesktopScreen(
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(YvBackground),
+            .background(colors.background),
         contentAlignment = Alignment.TopCenter
     ) {
         LazyColumn(
@@ -147,71 +146,82 @@ fun SendToDesktopScreen(
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            // 1. Editorial Header with Embedded Golden YV Logo & Live Connection Status
+            // 1. Editorial Header with Brand YV Logo, Dark/Light Toggle, Help & Legal, and Status Banner
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Image(
                             painter = painterResource(id = R.drawable.ic_yv_logo),
                             contentDescription = stringResource(R.string.app_name),
                             modifier = Modifier
                                 .size(44.dp)
-                                .clip(RoundedCornerShape(8.dp))
+                                .clip(RoundedCornerShape(10.dp))
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = stringResource(R.string.app_name),
                                 style = MaterialTheme.typography.displaySmall,
-                                color = YvInk
+                                color = colors.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = stringResource(R.string.brand_subtitle),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = YvMuted,
+                                color = colors.muted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+
                         Surface(
-                            onClick = onCheckForUpdates,
-                            enabled = !uiState.isCheckingUpdate,
+                            onClick = onToggleDarkMode,
                             shape = RoundedCornerShape(8.dp),
-                            color = YvSurface,
-                            border = BorderStroke(1.dp, YvBorder),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.border),
                             modifier = Modifier
-                                .height(48.dp)
-                                .testTag("check_updates_button")
+                                .size(48.dp)
+                                .testTag("theme_toggle_button")
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (uiState.isCheckingUpdate) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                        color = YvPrimary
-                                    )
-                                } else {
-                                    Icon(
-                                        imageVector = Icons.Default.SystemUpdateAlt,
-                                        contentDescription = stringResource(R.string.update_check_btn_desc),
-                                        tint = YvPrimaryDark,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                                Text(
-                                    text = "v${BuildConfig.VERSION_NAME}",
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontFamily = JetBrainsMonoFontFamily,
-                                        fontWeight = FontWeight.SemiBold
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (colors.isDark) {
+                                        Icons.Default.LightMode
+                                    } else {
+                                        Icons.Default.DarkMode
+                                    },
+                                    contentDescription = stringResource(
+                                        if (colors.isDark) {
+                                            R.string.theme_toggle_to_light
+                                        } else {
+                                            R.string.theme_toggle_to_dark
+                                        }
                                     ),
-                                    color = YvInk
+                                    tint = if (colors.isDark) colors.goldAccent else colors.primaryDark,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = { onOpenHelpLegal(LegalTab.HELP) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = colors.surface,
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("legal_help_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Outlined.HelpOutline,
+                                    contentDescription = stringResource(R.string.legal_help_button_desc),
+                                    tint = colors.primaryDark,
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
@@ -230,13 +240,13 @@ fun SendToDesktopScreen(
                 item {
                     LinearProgressIndicator(
                         modifier = Modifier.fillMaxWidth(),
-                        color = YvPrimary,
-                        trackColor = YvSoftAccent
+                        color = colors.primary,
+                        trackColor = colors.softAccent
                     )
                 }
             }
 
-            // 2. Desktop Pairing Card (Manual PIN + QR Scanner + Recent 3 PINs)
+            // 2. Desktop Pairing Card (Manual PIN + Unpair + QR Scanner + Recent 3 PINs)
             item {
                 PairingCard(
                     pinInput = uiState.pinInput,
@@ -247,6 +257,7 @@ fun SendToDesktopScreen(
                         focusManager.clearFocus()
                         onPairPinClicked()
                     },
+                    onUnpairPinClicked = onUnpairPinClicked,
                     onScanQrClicked = onOpenQrScanner,
                     onRecentPinClicked = onRecentPinClicked
                 )
@@ -283,7 +294,7 @@ fun SendToDesktopScreen(
                     Text(
                         text = stringResource(R.string.history_section_title),
                         style = MaterialTheme.typography.headlineSmall,
-                        color = YvInk
+                        color = colors.ink
                     )
                     if (uiState.transferHistory.any { it.status == TransferStatus.SENT }) {
                         TextButton(
@@ -292,7 +303,7 @@ fun SendToDesktopScreen(
                         ) {
                             Text(
                                 text = stringResource(R.string.history_clear_completed),
-                                color = YvPrimary
+                                color = colors.primary
                             )
                         }
                     }
@@ -314,7 +325,18 @@ fun SendToDesktopScreen(
                 }
             }
 
-            item { Spacer(modifier = Modifier.height(16.dp)) }
+            // 6. Play-Compliant Legal, Help & Support Footer
+            item {
+                LegalAndSupportFooter(
+                    versionName = BuildConfig.VERSION_NAME,
+                    onOpenPrivacy = { onOpenHelpLegal(LegalTab.PRIVACY) },
+                    onOpenTerms = { onOpenHelpLegal(LegalTab.TERMS) },
+                    onOpenHelp = { onOpenHelpLegal(LegalTab.HELP) },
+                    onOpenPlayStore = onCheckForUpdates
+                )
+            }
+
+            item { Spacer(modifier = Modifier.height(12.dp)) }
         }
     }
 }
@@ -326,26 +348,27 @@ private fun ConnectionStatusBanner(
     connectionMessage: String?,
     onRefresh: () -> Unit
 ) {
+    val colors = YvTheme.colors
     val bgColor by animateColorAsState(
         targetValue = when (connectionState) {
-            ConnectionState.CONNECTED -> YvSuccessBg
-            ConnectionState.CHECKING -> YvSoftAccent
-            ConnectionState.UNREACHABLE -> YvWarningBg
-            ConnectionState.DISCONNECTED -> YvSurface
+            ConnectionState.CONNECTED -> colors.successBg
+            ConnectionState.CHECKING -> colors.softAccent
+            ConnectionState.UNREACHABLE -> colors.warningBg
+            ConnectionState.DISCONNECTED -> colors.surface
         },
         label = "status_bg"
     )
     val borderColor = when (connectionState) {
-        ConnectionState.CONNECTED -> YvPrimary.copy(alpha = 0.45f)
-        ConnectionState.CHECKING -> YvPrimary.copy(alpha = 0.25f)
-        ConnectionState.UNREACHABLE -> YvWarningInk.copy(alpha = 0.35f)
-        ConnectionState.DISCONNECTED -> YvBorder
+        ConnectionState.CONNECTED -> colors.primary.copy(alpha = 0.45f)
+        ConnectionState.CHECKING -> colors.primary.copy(alpha = 0.25f)
+        ConnectionState.UNREACHABLE -> colors.warningInk.copy(alpha = 0.35f)
+        ConnectionState.DISCONNECTED -> colors.border
     }
     val dotColor = when (connectionState) {
         ConnectionState.CONNECTED -> Color(0xFF1F9D55)
-        ConnectionState.CHECKING -> YvPrimary
-        ConnectionState.UNREACHABLE -> YvWarningInk
-        ConnectionState.DISCONNECTED -> YvMuted.copy(alpha = 0.5f)
+        ConnectionState.CHECKING -> colors.primary
+        ConnectionState.UNREACHABLE -> colors.warningInk
+        ConnectionState.DISCONNECTED -> colors.muted.copy(alpha = 0.5f)
     }
 
     val statusText = when (connectionState) {
@@ -377,7 +400,7 @@ private fun ConnectionStatusBanner(
                 CircularProgressIndicator(
                     modifier = Modifier.size(14.dp),
                     strokeWidth = 2.dp,
-                    color = YvPrimary
+                    color = colors.primary
                 )
             } else {
                 Box(
@@ -391,7 +414,7 @@ private fun ConnectionStatusBanner(
             Text(
                 text = statusText,
                 style = MaterialTheme.typography.labelLarge,
-                color = if (connectionState == ConnectionState.UNREACHABLE) YvWarningInk else YvInk,
+                color = if (connectionState == ConnectionState.UNREACHABLE) colors.warningInk else colors.ink,
                 modifier = Modifier.weight(1f),
                 maxLines = 2,
                 overflow = TextOverflow.Ellipsis
@@ -407,7 +430,7 @@ private fun ConnectionStatusBanner(
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = "Verify connection",
-                        tint = YvPrimaryDark,
+                        tint = colors.primaryDark,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -423,13 +446,17 @@ private fun PairingCard(
     recentPins: List<String>,
     onPinInputChanged: (String) -> Unit,
     onPairPinClicked: () -> Unit,
+    onUnpairPinClicked: () -> Unit,
     onScanQrClicked: () -> Unit,
     onRecentPinClicked: (String) -> Unit
 ) {
+    val colors = YvTheme.colors
+    val hasValidActivePin = PinParser.isValidPin(activePin)
+
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = YvSurface,
-        border = BorderStroke(1.dp, YvBorder)
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border)
     ) {
         Column(
             modifier = Modifier
@@ -437,11 +464,43 @@ private fun PairingCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Text(
-                text = stringResource(R.string.pairing_section_title),
-                style = MaterialTheme.typography.titleLarge,
-                color = YvInk
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = stringResource(R.string.pairing_section_title),
+                    style = MaterialTheme.typography.titleLarge,
+                    color = colors.ink,
+                    modifier = Modifier.weight(1f)
+                )
+
+                AnimatedVisibility(
+                    visible = hasValidActivePin,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    TextButton(
+                        onClick = onUnpairPinClicked,
+                        modifier = Modifier.testTag("unpair_pin_button"),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.LinkOff,
+                            contentDescription = null,
+                            tint = colors.errorInk,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = stringResource(R.string.pairing_unpair_btn),
+                            color = colors.errorInk,
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
+                }
+            }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -460,7 +519,8 @@ private fun PairingCard(
                     textStyle = MaterialTheme.typography.titleMedium.copy(
                         fontFamily = JetBrainsMonoFontFamily,
                         fontSize = 18.sp,
-                        letterSpacing = 2.sp
+                        letterSpacing = 2.sp,
+                        color = colors.ink
                     ),
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Characters,
@@ -469,9 +529,13 @@ private fun PairingCard(
                     keyboardActions = KeyboardActions(onDone = { onPairPinClicked() }),
                     shape = RoundedCornerShape(6.dp),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = YvPrimary,
-                        unfocusedBorderColor = YvBorder,
-                        focusedLabelColor = YvPrimary
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.border,
+                        focusedLabelColor = colors.primary,
+                        unfocusedLabelColor = colors.muted,
+                        focusedTextColor = colors.ink,
+                        unfocusedTextColor = colors.ink,
+                        cursorColor = colors.primary
                     )
                 )
 
@@ -482,7 +546,10 @@ private fun PairingCard(
                         .height(54.dp)
                         .testTag("pair_pin_button"),
                     shape = RoundedCornerShape(6.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colors.primary,
+                        contentColor = colors.onPrimary
+                    )
                 ) {
                     Text(stringResource(R.string.pairing_connect_btn))
                 }
@@ -495,10 +562,10 @@ private fun PairingCard(
                     .height(48.dp)
                     .testTag("scan_qr_button"),
                 shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, YvPrimary),
+                border = BorderStroke(1.dp, colors.primary),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = YvSoftAccent.copy(alpha = 0.45f),
-                    contentColor = YvPrimaryDark
+                    containerColor = colors.softAccent.copy(alpha = 0.55f),
+                    contentColor = colors.primaryDark
                 )
             ) {
                 Icon(
@@ -511,12 +578,12 @@ private fun PairingCard(
             }
 
             if (recentPins.isNotEmpty()) {
-                HorizontalDivider(color = YvBorder)
+                HorizontalDivider(color = colors.border)
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = stringResource(R.string.pairing_recent_label),
                         style = MaterialTheme.typography.labelMedium,
-                        color = YvMuted
+                        color = colors.muted
                     )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -531,10 +598,10 @@ private fun PairingCard(
                                     .clickable { onRecentPinClicked(recent) }
                                     .testTag("recent_pin_chip_$recent"),
                                 shape = RoundedCornerShape(4.dp),
-                                color = if (isActive) YvSoftAccent else YvBackground,
+                                color = if (isActive) colors.softAccent else colors.background,
                                 border = BorderStroke(
                                     1.dp,
-                                    if (isActive) YvPrimary else YvBorder
+                                    if (isActive) colors.primary else colors.border
                                 )
                             ) {
                                 Box(
@@ -547,7 +614,7 @@ private fun PairingCard(
                                             fontFamily = JetBrainsMonoFontFamily,
                                             letterSpacing = 1.sp
                                         ),
-                                        color = if (isActive) YvPrimaryDark else YvInk
+                                        color = if (isActive) colors.primaryDark else colors.ink
                                     )
                                 }
                             }
@@ -568,10 +635,12 @@ private fun QuickSendToolsCard(
     onPickFiles: () -> Unit,
     onPushClipboard: () -> Unit
 ) {
+    val colors = YvTheme.colors
+
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = YvSurface,
-        border = BorderStroke(1.dp, YvBorder)
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border)
     ) {
         Column(
             modifier = Modifier
@@ -582,13 +651,13 @@ private fun QuickSendToolsCard(
             Text(
                 text = stringResource(R.string.quick_actions_title),
                 style = MaterialTheme.typography.titleLarge,
-                color = YvInk
+                color = colors.ink
             )
 
             Surface(
                 shape = RoundedCornerShape(6.dp),
-                color = YvSoftAccent,
-                border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.25f))
+                color = colors.softAccent,
+                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.25f))
             ) {
                 Row(
                     modifier = Modifier
@@ -601,12 +670,12 @@ private fun QuickSendToolsCard(
                         Text(
                             text = stringResource(R.string.instant_mode_title),
                             style = MaterialTheme.typography.titleSmall,
-                            color = YvPrimaryDark
+                            color = colors.primaryDark
                         )
                         Text(
                             text = stringResource(R.string.instant_mode_subtitle),
                             style = MaterialTheme.typography.bodySmall,
-                            color = YvMuted
+                            color = colors.muted
                         )
                     }
                     Switch(
@@ -614,8 +683,8 @@ private fun QuickSendToolsCard(
                         onCheckedChange = onToggleInstantShare,
                         modifier = Modifier.testTag("instant_send_switch"),
                         colors = SwitchDefaults.colors(
-                            checkedThumbColor = Color.White,
-                            checkedTrackColor = YvPrimary
+                            checkedThumbColor = colors.onPrimary,
+                            checkedTrackColor = colors.primary
                         )
                     )
                 }
@@ -628,7 +697,10 @@ private fun QuickSendToolsCard(
                     .height(54.dp)
                     .testTag("pick_media_multi_button"),
                 shape = RoundedCornerShape(6.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary
+                )
             ) {
                 Icon(
                     imageVector = Icons.Default.Collections,
@@ -644,7 +716,7 @@ private fun QuickSendToolsCard(
                     Text(
                         text = stringResource(R.string.pick_media_multi_subtitle),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color.White.copy(alpha = 0.85f),
+                        color = colors.onPrimary.copy(alpha = 0.88f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -658,10 +730,10 @@ private fun QuickSendToolsCard(
                     .height(54.dp)
                     .testTag("pick_files_button"),
                 shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, YvPrimary),
+                border = BorderStroke(1.dp, colors.primary),
                 colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = YvSoftAccent.copy(alpha = 0.35f),
-                    contentColor = YvPrimaryDark
+                    containerColor = colors.softAccent.copy(alpha = 0.45f),
+                    contentColor = colors.primaryDark
                 )
             ) {
                 Icon(
@@ -678,7 +750,7 @@ private fun QuickSendToolsCard(
                     Text(
                         text = stringResource(R.string.pick_files_subtitle),
                         style = MaterialTheme.typography.bodySmall,
-                        color = YvMuted,
+                        color = colors.muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -692,8 +764,8 @@ private fun QuickSendToolsCard(
                     .height(48.dp)
                     .testTag("clipboard_push_button"),
                 shape = RoundedCornerShape(6.dp),
-                border = BorderStroke(1.dp, if (hasPairedPin) YvPrimary else YvBorder),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = YvPrimaryDark)
+                border = BorderStroke(1.dp, if (hasPairedPin) colors.primary else colors.border),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.primaryDark)
             ) {
                 Icon(
                     imageVector = Icons.Default.ContentPasteGo,
@@ -713,10 +785,11 @@ private fun QuickSendToolsCard(
 
 @Composable
 private fun EmptyHistoryCard() {
+    val colors = YvTheme.colors
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = YvSurface,
-        border = BorderStroke(1.dp, YvBorder)
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border)
     ) {
         Column(
             modifier = Modifier
@@ -730,17 +803,17 @@ private fun EmptyHistoryCard() {
                 contentDescription = null,
                 modifier = Modifier
                     .size(48.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
             )
             Text(
                 text = stringResource(R.string.history_empty_title),
                 style = MaterialTheme.typography.titleMedium,
-                color = YvInk
+                color = colors.ink
             )
             Text(
                 text = stringResource(R.string.history_empty_body),
                 style = MaterialTheme.typography.bodyMedium,
-                color = YvMuted
+                color = colors.muted
             )
         }
     }
@@ -752,15 +825,16 @@ private fun TransferHistoryRowCard(
     onRetry: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colors = YvTheme.colors
     val badgeBg = when (record.status) {
-        TransferStatus.QUEUED, TransferStatus.UPLOADING -> YvSoftAccent
-        TransferStatus.SENT -> YvSuccessBg
-        TransferStatus.FAILED -> YvErrorBg
+        TransferStatus.QUEUED, TransferStatus.UPLOADING -> colors.softAccent
+        TransferStatus.SENT -> colors.successBg
+        TransferStatus.FAILED -> colors.errorBg
     }
     val badgeInk = when (record.status) {
-        TransferStatus.QUEUED, TransferStatus.UPLOADING -> YvPrimaryDark
-        TransferStatus.SENT -> YvSuccessInk
-        TransferStatus.FAILED -> YvErrorInk
+        TransferStatus.QUEUED, TransferStatus.UPLOADING -> colors.primaryDark
+        TransferStatus.SENT -> colors.successInk
+        TransferStatus.FAILED -> colors.errorInk
     }
     val badgeLabel = when (record.status) {
         TransferStatus.QUEUED -> stringResource(R.string.status_badge_queued)
@@ -777,8 +851,8 @@ private fun TransferHistoryRowCard(
             .fillMaxWidth()
             .testTag("transfer_record_${record.id}"),
         shape = RoundedCornerShape(6.dp),
-        color = YvSurface,
-        border = BorderStroke(1.dp, YvBorder)
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border)
     ) {
         Column(
             modifier = Modifier
@@ -795,24 +869,24 @@ private fun TransferHistoryRowCard(
                     TransferStatus.UPLOADING -> CircularProgressIndicator(
                         modifier = Modifier.size(20.dp),
                         strokeWidth = 2.dp,
-                        color = YvPrimary
+                        color = colors.primary
                     )
                     TransferStatus.QUEUED -> Icon(
                         imageVector = Icons.Default.Schedule,
                         contentDescription = null,
-                        tint = YvPrimary,
+                        tint = colors.primary,
                         modifier = Modifier.size(20.dp)
                     )
                     TransferStatus.SENT -> Icon(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = null,
-                        tint = YvPrimary,
+                        tint = colors.primary,
                         modifier = Modifier.size(20.dp)
                     )
                     TransferStatus.FAILED -> Icon(
                         imageVector = Icons.Default.ErrorOutline,
                         contentDescription = null,
-                        tint = YvErrorInk,
+                        tint = colors.errorInk,
                         modifier = Modifier.size(20.dp)
                     )
                 }
@@ -821,14 +895,14 @@ private fun TransferHistoryRowCard(
                     Text(
                         text = record.fileName,
                         style = MaterialTheme.typography.titleMedium,
-                        color = YvInk,
+                        color = colors.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${ShareStagingHelper.formatBytes(record.sizeBytes)} · PIN ${record.targetPin} · $formattedTime",
                         style = MaterialTheme.typography.labelSmall.copy(fontFamily = JetBrainsMonoFontFamily),
-                        color = YvMuted
+                        color = colors.muted
                     )
                 }
 
@@ -859,7 +933,7 @@ private fun TransferHistoryRowCard(
                     Icon(
                         imageVector = Icons.Default.DeleteOutline,
                         contentDescription = "Remove entry",
-                        tint = YvMuted,
+                        tint = colors.muted,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -869,9 +943,122 @@ private fun TransferHistoryRowCard(
                 Text(
                     text = record.errorMessage,
                     style = MaterialTheme.typography.bodySmall,
-                    color = YvErrorInk
+                    color = colors.errorInk
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun LegalAndSupportFooter(
+    versionName: String,
+    onOpenPrivacy: () -> Unit,
+    onOpenTerms: () -> Unit,
+    onOpenHelp: () -> Unit,
+    onOpenPlayStore: () -> Unit
+) {
+    val colors = YvTheme.colors
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = colors.surface,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "Share2YV v$versionName",
+                    style = MaterialTheme.typography.labelLarge.copy(
+                        fontFamily = JetBrainsMonoFontFamily,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    color = colors.ink
+                )
+                Text(
+                    text = stringResource(R.string.support_email),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.primary,
+                    modifier = Modifier.clickable(onClick = onOpenHelp)
+                )
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FooterActionPill(
+                    label = stringResource(R.string.legal_tab_privacy),
+                    onClick = onOpenPrivacy,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("footer_privacy_button")
+                )
+                FooterActionPill(
+                    label = stringResource(R.string.legal_tab_terms),
+                    onClick = onOpenTerms,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("footer_terms_button")
+                )
+                FooterActionPill(
+                    label = stringResource(R.string.legal_tab_help),
+                    onClick = onOpenHelp,
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("footer_help_button")
+                )
+            }
+
+            OutlinedButton(
+                onClick = onOpenPlayStore,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("check_updates_button"),
+                shape = RoundedCornerShape(6.dp),
+                border = BorderStroke(1.dp, colors.border)
+            ) {
+                Text(
+                    text = stringResource(R.string.legal_check_play_btn),
+                    color = colors.primaryDark,
+                    style = MaterialTheme.typography.labelLarge
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun FooterActionPill(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = YvTheme.colors
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(48.dp),
+        shape = RoundedCornerShape(6.dp),
+        color = colors.background,
+        border = BorderStroke(1.dp, colors.border)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 6.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = colors.primaryDark,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

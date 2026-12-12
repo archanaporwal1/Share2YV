@@ -1,20 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Share2YV</string>
-    <string name="brand_subtitle">YourView DocBridge · Corporate Desktop Transfer</string>
+    <string name="brand_subtitle">YourView DocBridge · Desktop File Bridge</string>
 
-    <!-- Navigation -->
+    <!-- Welcome Screen -->
+    <string name="welcome_badge">Encrypted Bridge</string>
+    <string name="welcome_title">Share2YV</string>
+    <string name="welcome_tagline">Fast document, photo, and WhatsApp Web transfer to your YourView desktop session.</string>
+    <string name="welcome_loading">Preparing encrypted workspace…</string>
+    <string name="welcome_continue">Continue</string>
+    <string name="welcome_disclaimer">Independent utility for yourview.in/share/ · Support: yourview.in@gmail.com</string>
+
+    <!-- Navigation & Theme -->
     <string name="nav_send_to_desktop">Send to Desktop</string>
     <string name="nav_whatsapp_web">WhatsApp Web</string>
+    <string name="theme_toggle_to_dark">Switch to Dark Mode</string>
+    <string name="theme_toggle_to_light">Switch to Light Mode</string>
+    <string name="legal_help_button_desc">Help, Privacy Policy, and Terms</string>
+    <string name="legal_help_pill">Help &amp; Legal</string>
 
     <!-- Pairing & Status -->
-    <string name="pairing_section_title">Corporate Desktop Pairing</string>
+    <string name="pairing_section_title">Desktop Session Pairing</string>
     <string name="pairing_pin_label">6-Character Desktop PIN</string>
     <string name="pairing_pin_hint">e.g. YV84K2</string>
     <string name="pairing_connect_btn">Pair PIN</string>
+    <string name="pairing_unpair_btn">Unpair</string>
     <string name="pairing_scan_qr_btn">Scan QR</string>
     <string name="pairing_recent_label">Recent Desktops</string>
-    <string name="status_connected">Connected to Corporate Desktop</string>
+    <string name="status_connected">Connected to Paired Desktop</string>
     <string name="status_checking">Verifying desktop session…</string>
     <string name="status_unreachable">Desktop session offline or expired</string>
     <string name="status_disconnected">Not paired — scan QR or enter 6-char PIN</string>
@@ -28,16 +41,16 @@
     <string name="clipboard_push_btn">Send Copied Clipboard Text to Desktop</string>
     <string name="clipboard_empty_msg">Clipboard has no text to send.</string>
     <string name="instant_mode_title">Zero-Tap Instant Send</string>
-    <string name="instant_mode_subtitle">Auto-upload WhatsApp shares &amp; downloads straight to paired laptop without extra screens</string>
+    <string name="instant_mode_subtitle">Auto-upload shared items &amp; chat downloads straight to paired desktop without extra screens</string>
 
     <!-- Transfer History -->
     <string name="history_section_title">Transfer History</string>
     <string name="history_clear_completed">Clear Sent</string>
     <string name="history_empty_title">No transfers yet</string>
-    <string name="history_empty_body">Pick files, push clipboard text, or share from WhatsApp and Gallery to send directly to your laptop.</string>
+    <string name="history_empty_body">Pick files, push clipboard text, or share from Gallery and other apps to send directly to your desktop.</string>
     <string name="status_badge_queued">Queued</string>
     <string name="status_badge_uploading">Uploading</string>
-    <string name="status_badge_sent">Sent ✓</string>
+    <string name="status_badge_sent">Sent</string>
     <string name="status_badge_failed">Failed — Retry</string>
 
     <!-- Share Sheet Review -->
@@ -52,7 +65,7 @@
     <string name="scanner_title">Scan Desktop QR</string>
     <string name="scanner_instruction">Point at the QR code on yourview.in/share/ or yourview.in/sharing/</string>
     <string name="scanner_permission_title">Camera access needed</string>
-    <string name="scanner_permission_body">Share2YV uses the camera strictly to read the 6-character pairing QR code from your corporate laptop.</string>
+    <string name="scanner_permission_body">Share2YV uses the camera strictly on-device to read the 6-character pairing QR code from your desktop screen.</string>
     <string name="scanner_grant_permission">Allow Camera</string>
     <string name="scanner_invalid_qr">QR detected, but no valid 6-character PIN found.</string>
 
@@ -64,7 +77,7 @@
     <string name="wa_back_desc">Navigate back</string>
     <string name="wa_isolation_notice">Isolated session active</string>
     <string name="wa_legacy_profile_notice">WebView on this device lacks Multi-Profile isolation; sessions may share cookies.</string>
-    <string name="wa_bridge_title">Send to Paired Laptop (%1$s)</string>
+    <string name="wa_bridge_title">Send to Paired Desktop (%1$s)</string>
     <string name="wa_bridge_unpaired_title">Files Captured — Pair Desktop First</string>
     <string name="wa_bridge_auto_send">Auto-send future WhatsApp Web downloads</string>
     <string name="wa_bridge_send_btn">Upload to Desktop</string>
@@ -84,19 +97,29 @@
     <!-- Notifications -->
     <string name="upload_channel_name">Desktop File Transfers</string>
     <string name="upload_channel_desc">Shows progress while uploading files to yourview.in/share/</string>
-    <string name="upload_notification_title">Sending to Corporate Desktop</string>
+    <string name="upload_notification_title">Sending to Paired Desktop</string>
 
-    <!-- In-App Auto-Updater -->
-    <string name="update_dialog_title">New Share2YV Version Available</string>
+    <!-- App Updates (Google Play Compliant) -->
+    <string name="update_dialog_title">Share2YV Update Available</string>
     <string name="update_version_transition">v%1$s  →  v%2$s</string>
-    <string name="update_now_btn">Download Update</string>
+    <string name="update_now_btn">Open Google Play</string>
     <string name="update_later_btn">Later</string>
-    <string name="update_browser_note">Opens the signed APK download in your browser for safe installation.</string>
+    <string name="update_browser_note">Updates are delivered securely through Google Play Store.</string>
     <string name="update_channel_name">App Updates</string>
-    <string name="update_channel_desc">Alerts when a newer Share2YV version is built on GitHub or finishes updating</string>
+    <string name="update_channel_desc">Alerts when a newer Share2YV release is published on Google Play</string>
     <string name="update_available_notif_title">Share2YV v%1$s Available</string>
-    <string name="update_available_notif_body">A newer signed APK release is ready. Tap to download.</string>
-    <string name="update_check_btn_desc">Check for app updates</string>
+    <string name="update_available_notif_body">Open Google Play to view release notes or update Share2YV.</string>
+    <string name="update_check_btn_desc">Check Share2YV version on Google Play</string>
     <string name="update_installed_title">Share2YV updated to v%1$s</string>
     <string name="update_installed_body">Tap to reopen Share2YV and resume sending files.</string>
+
+    <!-- Legal, Privacy, Terms & Support -->
+    <string name="support_email">yourview.in@gmail.com</string>
+    <string name="legal_sheet_title">Help, Privacy &amp; Terms</string>
+    <string name="legal_tab_help">Help</string>
+    <string name="legal_tab_privacy">Privacy Policy</string>
+    <string name="legal_tab_terms">Terms of Service</string>
+    <string name="legal_email_support_btn">Email Support (yourview.in@gmail.com)</string>
+    <string name="legal_copy_email_btn">Copy Email</string>
+    <string name="legal_check_play_btn">Open Share2YV on Google Play</string>
 </resources>

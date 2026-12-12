@@ -5,8 +5,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,13 +29,7 @@ import `in`.share.yourview.BuildConfig
 import `in`.share.yourview.R
 import `in`.share.yourview.network.AppUpdateInfo
 import `in`.share.yourview.ui.theme.JetBrainsMonoFontFamily
-import `in`.share.yourview.ui.theme.YvBorder
-import `in`.share.yourview.ui.theme.YvInk
-import `in`.share.yourview.ui.theme.YvMuted
-import `in`.share.yourview.ui.theme.YvPrimary
-import `in`.share.yourview.ui.theme.YvPrimaryDark
-import `in`.share.yourview.ui.theme.YvSoftAccent
-import `in`.share.yourview.ui.theme.YvSurface
+import `in`.share.yourview.ui.theme.YvTheme
 
 @Composable
 fun UpdateAvailableDialog(
@@ -45,11 +37,12 @@ fun UpdateAvailableDialog(
     onUpdateNow: (AppUpdateInfo) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = YvTheme.colors
     AlertDialog(
         onDismissRequest = {
             if (!updateInfo.mandatory) onDismiss()
         },
-        containerColor = YvSurface,
+        containerColor = colors.surface,
         shape = RoundedCornerShape(10.dp),
         title = {
             Row(
@@ -66,7 +59,7 @@ fun UpdateAvailableDialog(
                 Text(
                     text = stringResource(R.string.update_dialog_title),
                     style = MaterialTheme.typography.titleLarge,
-                    color = YvInk
+                    color = colors.ink
                 )
             }
         },
@@ -74,8 +67,8 @@ fun UpdateAvailableDialog(
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = YvSoftAccent,
-                    border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.25f))
+                    color = colors.softAccent,
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.25f))
                 ) {
                     Text(
                         text = stringResource(
@@ -87,7 +80,7 @@ fun UpdateAvailableDialog(
                             fontFamily = JetBrainsMonoFontFamily,
                             fontWeight = FontWeight.Bold
                         ),
-                        color = YvPrimaryDark,
+                        color = colors.primaryDark,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                     )
                 }
@@ -95,13 +88,13 @@ fun UpdateAvailableDialog(
                 Text(
                     text = updateInfo.releaseNotes,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = YvMuted
+                    color = colors.muted
                 )
 
                 Text(
                     text = stringResource(R.string.update_browser_note),
                     style = MaterialTheme.typography.bodySmall,
-                    color = YvMuted
+                    color = colors.muted
                 )
             }
         },
@@ -112,7 +105,10 @@ fun UpdateAvailableDialog(
                     .height(48.dp)
                     .testTag("update_now_button"),
                 shape = RoundedCornerShape(6.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = colors.primary,
+                    contentColor = colors.onPrimary
+                )
             ) {
                 Text(stringResource(R.string.update_now_btn))
             }
@@ -125,9 +121,9 @@ fun UpdateAvailableDialog(
                         .height(48.dp)
                         .testTag("update_later_button"),
                     shape = RoundedCornerShape(6.dp),
-                    border = BorderStroke(1.dp, YvBorder)
+                    border = BorderStroke(1.dp, colors.border)
                 ) {
-                    Text(stringResource(R.string.update_later_btn), color = YvInk)
+                    Text(stringResource(R.string.update_later_btn), color = colors.ink)
                 }
             }
         } else {

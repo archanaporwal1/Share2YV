@@ -30,9 +30,29 @@ data class StagedFileItem(
 object ShareStagingHelper {
 
     private const val BUFFER_SIZE = 64 * 1024
+    private const val MAX_FILE_NAME_LEN = 140
+    private const val STALE_CACHE_AGE_MS = 24L * 60L * 60L * 1000L
 
     private fun stagedDir(context: Context): File {
         return File(context.cacheDir, "staged_uploads").apply { mkdirs() }
+    }
+
+    /**
+     * Removes orphaned temporary upload/capture files older than 24 hours so app cache stays lean.
+     */
+    suspend fun cleanupStaleCache(context: Context) = withContext(Dispatchers.IO) {
+        val cutoff = System.currentTimeMillis() - STALE_CACHE_AGE_MS
+        listOf(
+            File(context.cacheDir, "staged_uploads"),
+            File(context.cacheDir, "wa_blobs")
+        ).forEach { dir ->
+            if (!dir.exists() || !dir.isDirectory) return@forEach
+            dir.listFiles()?.forEach { file ->
+                if (file.isFile && file.lastModified() < cutoff) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
     }
 
     /**
@@ -76,7 +96,7 @@ object ShareStagingHelper {
 
     suspend fun stageTextNote(context: Context, rawText: String): StagedFileItem = withContext(Dispatchers.IO) {
         val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val fileName = "whatsapp_note_$stamp.txt"
+        val fileName = "yv_note_$stamp.txt"
         val destFile = File(stagedDir(context), "${UUID.randomUUID()}_$fileName")
         val bytes = rawText.toByteArray(Charsets.UTF_8)
         destFile.writeBytes(bytes)
@@ -100,33 +120,36 @@ object ShareStagingHelper {
         val usedEntryNames = HashSet<String>()
         val buffer = ByteArray(BUFFER_SIZE)
 
-        ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile), BUFFER_SIZE)).use { zos ->
-            for (item in items) {
-                val srcFile = File(item.localFilePath)
-                if (!srcFile.exists()) continue
+        runCatching {
+            ZipOutputStream(BufferedOutputStream(FileOutputStream(zipFile), BUFFER_SIZE)).use { zos ->
+                for (item in items) {
+                    val srcFile = File(item.localFilePath)
+                    if (!srcFile.exists()) continue
 
-                val uniqueName = deduplicateName(item.displayName, usedEntryNames)
-                usedEntryNames.add(uniqueName)
+                    val uniqueName = deduplicateName(item.displayName, usedEntryNames)
+                    usedEntryNames.add(uniqueName)
 
-                zos.putNextEntry(ZipEntry(uniqueName))
-                BufferedInputStream(FileInputStream(srcFile), BUFFER_SIZE).use { bis ->
-                    var count: Int
-                    while (bis.read(buffer).also { count = it } != -1) {
-                        zos.write(buffer, 0, count)
+                    zos.putNextEntry(ZipEntry(uniqueName))
+                    BufferedInputStream(FileInputStream(srcFile), BUFFER_SIZE).use { bis ->
+                        var count: Int
+                        while (bis.read(buffer).also { count = it } != -1) {
+                            zos.write(buffer, 0, count)
+                        }
                     }
+                    zos.closeEntry()
                 }
-                zos.closeEntry()
+                zos.finish()
             }
-            zos.finish()
-        }
 
-        if (usedEntryNames.isEmpty()) {
+            if (usedEntryNames.isEmpty()) {
+                error("No readable files available to bundle")
+            }
+        }.onFailure {
             zipFile.delete()
-            error("No readable files available to bundle")
-        }
+        }.getOrThrow()
 
         // Remove individual temp files once safely archived
-        items.forEach { File(it.localFilePath).delete() }
+        items.forEach { runCatching { File(it.localFilePath).delete() } }
 
         StagedFileItem(
             displayName = zipName,
@@ -150,17 +173,19 @@ object ShareStagingHelper {
         if (uri.scheme == "file") {
             return uri.lastPathSegment ?: "shared_file"
         }
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
-                    if (idx >= 0) {
-                        val name = cursor.getString(idx)
-                        if (!name.isNullOrBlank()) return name
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0) {
+                            val name = cursor.getString(idx)
+                            if (!name.isNullOrBlank()) return name
+                        }
                     }
                 }
-            }
-        val ext = context.contentResolver.getType(uri)
+        }
+        val ext = runCatching { context.contentResolver.getType(uri) }.getOrNull()
             ?.let { MimeTypeMap.getSingleton().getExtensionFromMimeType(it) }
         val fallbackBase = uri.lastPathSegment?.substringAfterLast('/') ?: "shared_item"
         return if (ext != null && !fallbackBase.contains('.')) "$fallbackBase.$ext" else fallbackBase
@@ -170,15 +195,17 @@ object ShareStagingHelper {
         if (uri.scheme == "file") {
             return uri.path?.let { File(it).length() } ?: 0L
         }
-        context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) {
-                    val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
-                    if (idx >= 0 && !cursor.isNull(idx)) {
-                        return cursor.getLong(idx)
+        runCatching {
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+                ?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val idx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                        if (idx >= 0 && !cursor.isNull(idx)) {
+                            return cursor.getLong(idx)
+                        }
                     }
                 }
-            }
+        }
         return 0L
     }
 
@@ -188,8 +215,17 @@ object ShareStagingHelper {
         return MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
     }
 
-    private fun sanitizeFileName(raw: String): String {
-        return raw.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "shared_file" }
+    fun sanitizeFileName(raw: String): String {
+        val cleaned = raw.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().ifBlank { "shared_file" }
+        if (cleaned.length <= MAX_FILE_NAME_LEN) return cleaned
+        val dot = cleaned.lastIndexOf('.')
+        return if (dot > 0 && cleaned.length - dot <= 12) {
+            val ext = cleaned.substring(dot)
+            val stemLen = (MAX_FILE_NAME_LEN - ext.length).coerceAtLeast(1)
+            cleaned.substring(0, stemLen) + ext
+        } else {
+            cleaned.take(MAX_FILE_NAME_LEN)
+        }
     }
 
     private fun deduplicateName(name: String, used: Set<String>): String {

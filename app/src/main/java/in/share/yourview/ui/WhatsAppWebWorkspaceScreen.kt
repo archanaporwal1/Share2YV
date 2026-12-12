@@ -89,16 +89,7 @@ import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import `in`.share.yourview.R
 import `in`.share.yourview.data.WhatsAppSessionCacheStore
-import `in`.share.yourview.ui.theme.YvBackground
-import `in`.share.yourview.ui.theme.YvBorder
-import `in`.share.yourview.ui.theme.YvInk
-import `in`.share.yourview.ui.theme.YvMuted
-import `in`.share.yourview.ui.theme.YvPrimary
-import `in`.share.yourview.ui.theme.YvPrimaryDark
-import `in`.share.yourview.ui.theme.YvSoftAccent
-import `in`.share.yourview.ui.theme.YvSurface
-import `in`.share.yourview.ui.theme.YvWarningBg
-import `in`.share.yourview.ui.theme.YvWarningInk
+import `in`.share.yourview.ui.theme.YvTheme
 import `in`.share.yourview.webview.BlobDownloaderBridge
 import `in`.share.yourview.webview.ChatSelectableItem
 import `in`.share.yourview.webview.WhatsAppBlobCapture
@@ -191,6 +182,17 @@ class WhatsAppWebSessionPool(context: Context) {
                     }
                     if (!dir.exists()) {
                         dir.mkdir()
+                    }
+                }
+            }
+        }
+        runCatching {
+            val webViewDataDir = File(appContext.dataDir, "app_webview")
+            if (webViewDataDir.isDirectory) {
+                listOf("variations_seed", "variations_seed_new").forEach { seedName ->
+                    val seedFile = File(webViewDataDir, seedName)
+                    if (seedFile.isFile && seedFile.length() == 0L) {
+                        seedFile.delete()
                     }
                 }
             }
@@ -445,12 +447,14 @@ fun WhatsAppWebWorkspaceScreen(
     activePin: String,
     stagedCaptureCount: Int,
     isVisibleTab: Boolean = true,
+    isDarkTheme: Boolean = false,
     onOpenCaptureBatchSheet: () -> Unit,
     onChatItemsScanned: (Int, List<ChatSelectableItem>, Boolean) -> Unit,
     onBlobCaptured: (WhatsAppBlobCapture) -> Unit,
     onError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = YvTheme.colors
     val coroutineScope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -594,16 +598,29 @@ fun WhatsAppWebWorkspaceScreen(
         }
     }
 
+    LaunchedEffect(isDarkTheme, selectedAccount) {
+        sessionPool.webViews[selectedAccount]?.let { wv ->
+            wv.setBackgroundColor(
+                if (isDarkTheme) android.graphics.Color.parseColor("#0C1210")
+                else android.graphics.Color.parseColor("#F1F0EA")
+            )
+            wv.evaluateJavascript(
+                "(function(){try{if(document.body){document.body.classList.toggle('dark',$isDarkTheme);}}catch(_){}})();",
+                null
+            )
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(YvBackground)
+            .background(colors.background)
     ) {
         if (showWorkspaceHeader) {
             // Skippable Editorial Workspace Header (only shown on list view when not skipped)
             Surface(
-                color = YvSurface,
-                border = BorderStroke(1.dp, YvBorder)
+                color = colors.surface,
+                border = BorderStroke(1.dp, colors.border)
             ) {
                 Column(
                     modifier = Modifier
@@ -634,8 +651,8 @@ fun WhatsAppWebWorkspaceScreen(
                                     }
                                     .testTag("wa_chats_back_chip"),
                                 shape = RoundedCornerShape(8.dp),
-                                color = YvSoftAccent,
-                                border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.35f))
+                                color = colors.softAccent,
+                                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f))
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp),
@@ -645,13 +662,13 @@ fun WhatsAppWebWorkspaceScreen(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                                         contentDescription = stringResource(R.string.wa_chats_back),
-                                        tint = YvPrimaryDark,
+                                        tint = colors.primaryDark,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Text(
                                         text = stringResource(R.string.wa_chats_back),
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                        color = YvPrimaryDark,
+                                        color = colors.primaryDark,
                                         maxLines = 1
                                     )
                                 }
@@ -660,7 +677,7 @@ fun WhatsAppWebWorkspaceScreen(
                             Text(
                                 text = if (activePin.isNotBlank()) "PIN $activePin · A$selectedAccount" else "Account $selectedAccount",
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = if (activePin.isNotBlank()) YvPrimary else YvMuted,
+                                color = if (activePin.isNotBlank()) colors.primary else colors.muted,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
@@ -678,7 +695,7 @@ fun WhatsAppWebWorkspaceScreen(
                                 Text(
                                     text = stringResource(R.string.wa_workspace_short_title),
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = YvInk,
+                                    color = colors.ink,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -693,7 +710,7 @@ fun WhatsAppWebWorkspaceScreen(
                                         append(if (autoFitScreen) "Fit" else "Wide")
                                     },
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = if (activePin.isNotBlank()) YvPrimary else YvMuted,
+                                    color = if (activePin.isNotBlank()) colors.primary else colors.muted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -717,8 +734,8 @@ fun WhatsAppWebWorkspaceScreen(
                                 }
                                 .testTag("wa_grab_chat_files_button"),
                             shape = RoundedCornerShape(8.dp),
-                            color = YvSoftAccent,
-                            border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.35f))
+                            color = colors.softAccent,
+                            border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f))
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp),
@@ -728,13 +745,13 @@ fun WhatsAppWebWorkspaceScreen(
                                 Icon(
                                     imageVector = Icons.Default.CollectionsBookmark,
                                     contentDescription = null,
-                                    tint = YvPrimaryDark,
+                                    tint = colors.primaryDark,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = stringResource(R.string.wa_grab_chat_media_short),
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = YvPrimaryDark,
+                                    color = colors.primaryDark,
                                     maxLines = 1
                                 )
                             }
@@ -753,7 +770,7 @@ fun WhatsAppWebWorkspaceScreen(
                                 } else {
                                     stringResource(R.string.wa_fit_wide)
                                 },
-                                tint = if (autoFitScreen) YvPrimary else YvMuted
+                                tint = if (autoFitScreen) colors.primary else colors.muted
                             )
                         }
 
@@ -778,7 +795,7 @@ fun WhatsAppWebWorkspaceScreen(
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = stringResource(R.string.wa_skip_header),
-                                tint = YvMuted
+                                tint = colors.muted
                             )
                         }
                     }
@@ -805,10 +822,10 @@ fun WhatsAppWebWorkspaceScreen(
                                 }
                                 .testTag("wa_account_chip_$slot"),
                             shape = RoundedCornerShape(6.dp),
-                            color = if (isSelected) YvPrimary else YvBackground,
+                            color = if (isSelected) colors.primary else colors.background,
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) YvPrimaryDark else YvBorder
+                                if (isSelected) colors.primaryDark else colors.border
                             )
                         ) {
                             Row(
@@ -826,8 +843,8 @@ fun WhatsAppWebWorkspaceScreen(
                                             when {
                                                 isSelected -> Color.White
                                                 sessionPool.initializedAccounts[slot] == true ||
-                                                    sessionPool.savedSessionStates[slot] == true -> YvPrimary
-                                                else -> YvMuted.copy(alpha = 0.4f)
+                                                    sessionPool.savedSessionStates[slot] == true -> colors.primary
+                                                else -> colors.muted.copy(alpha = 0.4f)
                                             }
                                         )
                                 )
@@ -837,7 +854,7 @@ fun WhatsAppWebWorkspaceScreen(
                                     style = MaterialTheme.typography.labelMedium.copy(
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                     ),
-                                    color = if (isSelected) Color.White else YvInk,
+                                    color = if (isSelected) Color.White else colors.ink,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -849,8 +866,8 @@ fun WhatsAppWebWorkspaceScreen(
                 if (!sessionPool.multiProfileSupported) {
                     Surface(
                         shape = RoundedCornerShape(4.dp),
-                        color = YvWarningBg,
-                        border = BorderStroke(1.dp, YvWarningInk.copy(alpha = 0.3f))
+                        color = colors.warningBg,
+                        border = BorderStroke(1.dp, colors.warningInk.copy(alpha = 0.3f))
                     ) {
                         Row(
                             modifier = Modifier
@@ -862,13 +879,13 @@ fun WhatsAppWebWorkspaceScreen(
                             Icon(
                                 imageVector = Icons.Default.Lock,
                                 contentDescription = null,
-                                tint = YvWarningInk,
+                                tint = colors.warningInk,
                                 modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = stringResource(R.string.wa_legacy_profile_notice),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = YvWarningInk,
+                                color = colors.warningInk,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -881,8 +898,8 @@ fun WhatsAppWebWorkspaceScreen(
             if (sessionPool.loadingStates[selectedAccount] == true) {
                 LinearProgressIndicator(
                     modifier = Modifier.fillMaxWidth(),
-                    color = YvPrimary,
-                    trackColor = YvSoftAccent
+                    color = colors.primary,
+                    trackColor = colors.softAccent
                 )
             }
         }
@@ -935,8 +952,8 @@ fun WhatsAppWebWorkspaceScreen(
                         .fillMaxWidth()
                         .testTag("wa_staged_batch_tray"),
                     shape = RoundedCornerShape(8.dp),
-                    color = YvInk,
-                    border = BorderStroke(1.dp, YvPrimary),
+                    color = colors.floatingTrayBg,
+                    border = BorderStroke(1.dp, colors.primary),
                     shadowElevation = 6.dp
                 ) {
                     Row(
@@ -954,13 +971,13 @@ fun WhatsAppWebWorkspaceScreen(
                             Icon(
                                 imageVector = Icons.Default.UploadFile,
                                 contentDescription = null,
-                                tint = Color(0xFFE7C278),
+                                tint = colors.goldAccent,
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
                                 text = "$stagedCaptureCount file(s) staged for ${activePin.ifBlank { "Laptop" }}",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = Color.White,
+                                color = colors.floatingTrayInk,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -968,9 +985,12 @@ fun WhatsAppWebWorkspaceScreen(
 
                         Button(
                             onClick = onOpenCaptureBatchSheet,
-                            modifier = Modifier.height(40.dp),
+                            modifier = Modifier.height(48.dp),
                             shape = RoundedCornerShape(6.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary
+                            )
                         ) {
                             Text("Review & Send")
                         }

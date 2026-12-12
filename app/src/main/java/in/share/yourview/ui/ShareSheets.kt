@@ -90,18 +90,8 @@ import `in`.share.yourview.data.PinParser
 import `in`.share.yourview.data.ShareStagingHelper
 import java.io.File
 import `in`.share.yourview.ui.theme.JetBrainsMonoFontFamily
-import `in`.share.yourview.ui.theme.YvBackground
-import `in`.share.yourview.ui.theme.YvBorder
-import `in`.share.yourview.ui.theme.YvErrorBg
-import `in`.share.yourview.ui.theme.YvErrorInk
-import `in`.share.yourview.ui.theme.YvInk
-import `in`.share.yourview.ui.theme.YvMuted
-import `in`.share.yourview.ui.theme.YvPrimary
-import `in`.share.yourview.ui.theme.YvPrimaryDark
-import `in`.share.yourview.ui.theme.YvSoftAccent
-import `in`.share.yourview.ui.theme.YvSurface
-import `in`.share.yourview.ui.theme.YvWarningBg
-import `in`.share.yourview.ui.theme.YvWarningInk
+import `in`.share.yourview.ui.theme.YvSemanticColors
+import `in`.share.yourview.ui.theme.YvTheme
 import `in`.share.yourview.webview.ChatSelectableItem
 import `in`.share.yourview.webview.WhatsAppBlobCapture
 import java.util.Locale
@@ -119,32 +109,49 @@ private data class FileBadgeStyle(
     val fgColor: Color
 )
 
-private fun resolveDocumentBadgeStyle(fileName: String, mimeType: String = "", kind: String = ""): FileBadgeStyle {
+private fun resolveDocumentBadgeStyle(
+    fileName: String,
+    mimeType: String = "",
+    kind: String = "",
+    colors: YvSemanticColors
+): FileBadgeStyle {
     val ext = fileName.substringAfterLast('.', "").uppercase(Locale.US).take(5)
     val mime = mimeType.lowercase(Locale.US)
     return when {
         ext == "PDF" || mime.contains("pdf") ->
-            FileBadgeStyle("PDF", YvErrorBg, YvErrorInk)
+            FileBadgeStyle("PDF", colors.errorBg, colors.errorInk)
         ext in listOf("DOC", "DOCX", "RTF", "ODT") || mime.contains("word") ->
-            FileBadgeStyle(ext.ifBlank { "DOC" }, Color(0xFFE5EEFA), Color(0xFF1D4ED8))
+            FileBadgeStyle(
+                ext.ifBlank { "DOC" },
+                if (colors.isDark) Color(0xFF1A2942) else Color(0xFFE5EEFA),
+                if (colors.isDark) Color(0xFF93C5FD) else Color(0xFF1D4ED8)
+            )
         ext in listOf("XLS", "XLSX", "CSV", "ODS") || mime.contains("sheet") || mime.contains("excel") || mime.contains("csv") ->
-            FileBadgeStyle(ext.ifBlank { "XLS" }, YvSoftAccent, YvPrimaryDark)
+            FileBadgeStyle(ext.ifBlank { "XLS" }, colors.softAccent, colors.primaryDark)
         ext in listOf("PPT", "PPTX", "ODP") || mime.contains("presentation") ->
-            FileBadgeStyle(ext.ifBlank { "PPT" }, YvWarningBg, YvWarningInk)
+            FileBadgeStyle(ext.ifBlank { "PPT" }, colors.warningBg, colors.warningInk)
         ext in listOf("ZIP", "RAR", "7Z", "TAR", "GZ") || mime.contains("zip") || mime.contains("archive") ->
-            FileBadgeStyle(ext.ifBlank { "ZIP" }, Color(0xFFF3ECE7), Color(0xFF6B4226))
+            FileBadgeStyle(
+                ext.ifBlank { "ZIP" },
+                if (colors.isDark) Color(0xFF34241B) else Color(0xFFF3ECE7),
+                if (colors.isDark) Color(0xFFE7B992) else Color(0xFF6B4226)
+            )
         ext in listOf("TXT", "MD", "JSON", "XML", "LOG") || kind == "text" || mime.startsWith("text/") ->
-            FileBadgeStyle(ext.ifBlank { "TXT" }, Color(0xFFECEFF4), YvInk)
+            FileBadgeStyle(ext.ifBlank { "TXT" }, colors.surfaceVariant, colors.ink)
         kind == "image" || mime.startsWith("image/") ->
-            FileBadgeStyle(ext.ifBlank { "IMG" }, YvSoftAccent, YvPrimaryDark)
+            FileBadgeStyle(ext.ifBlank { "IMG" }, colors.softAccent, colors.primaryDark)
         kind == "video" || mime.startsWith("video/") ->
-            FileBadgeStyle(ext.ifBlank { "VID" }, Color(0xFFEDE9FE), Color(0xFF5B21B6))
+            FileBadgeStyle(
+                ext.ifBlank { "VID" },
+                if (colors.isDark) Color(0xFF2B2142) else Color(0xFFEDE9FE),
+                if (colors.isDark) Color(0xFFC4B5FD) else Color(0xFF5B21B6)
+            )
         kind == "audio" || mime.startsWith("audio/") ->
-            FileBadgeStyle(ext.ifBlank { "AUD" }, YvWarningBg, YvWarningInk)
+            FileBadgeStyle(ext.ifBlank { "AUD" }, colors.warningBg, colors.warningInk)
         ext.isNotBlank() ->
-            FileBadgeStyle(ext, YvSoftAccent, YvPrimaryDark)
+            FileBadgeStyle(ext, colors.softAccent, colors.primaryDark)
         else ->
-            FileBadgeStyle("FILE", YvSoftAccent, YvPrimaryDark)
+            FileBadgeStyle("FILE", colors.softAccent, colors.primaryDark)
     }
 }
 
@@ -155,6 +162,7 @@ private fun FileTypeBadgeTile(
     kind: String = "",
     thumbnailBitmap: ImageBitmap? = null
 ) {
+    val colors = YvTheme.colors
     if (thumbnailBitmap != null) {
         Image(
             bitmap = thumbnailBitmap,
@@ -163,13 +171,13 @@ private fun FileTypeBadgeTile(
             modifier = Modifier
                 .size(44.dp)
                 .clip(RoundedCornerShape(8.dp))
-                .border(1.dp, YvBorder, RoundedCornerShape(8.dp))
+                .border(1.dp, colors.border, RoundedCornerShape(8.dp))
         )
         return
     }
 
-    val badge = remember(fileName, mimeType, kind) {
-        resolveDocumentBadgeStyle(fileName, mimeType, kind)
+    val badge = remember(fileName, mimeType, kind, colors) {
+        resolveDocumentBadgeStyle(fileName, mimeType, kind, colors)
     }
     Box(
         modifier = Modifier
@@ -231,14 +239,15 @@ private fun FileTypeBadgeTile(
 
 @Composable
 private fun SelectionCircleBadge(selected: Boolean) {
+    val colors = YvTheme.colors
     Box(
         modifier = Modifier
             .size(24.dp)
             .clip(CircleShape)
-            .background(if (selected) YvPrimary else YvSurface)
+            .background(if (selected) colors.primary else colors.surface)
             .border(
                 width = if (selected) 0.dp else 1.5.dp,
-                color = if (selected) YvPrimary else YvBorder,
+                color = if (selected) colors.primary else colors.border,
                 shape = CircleShape
             ),
         contentAlignment = Alignment.Center
@@ -247,7 +256,7 @@ private fun SelectionCircleBadge(selected: Boolean) {
             Icon(
                 imageVector = Icons.Default.Check,
                 contentDescription = "Selected",
-                tint = Color.White,
+                tint = colors.onPrimary,
                 modifier = Modifier.size(15.dp)
             )
         }
@@ -266,6 +275,7 @@ fun ShareReviewBottomSheet(
     onPairPinFirst: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = YvTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val totalBytes = batch.items.sumOf { it.sizeBytes }
     val hasValidPin = PinParser.isValidPin(activePin)
@@ -273,7 +283,7 @@ fun ShareReviewBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = YvSurface,
+        containerColor = colors.surface,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
     ) {
         Column(
@@ -298,17 +308,17 @@ fun ShareReviewBottomSheet(
                     Text(
                         text = stringResource(R.string.review_sheet_title),
                         style = MaterialTheme.typography.titleLarge,
-                        color = YvInk
+                        color = colors.ink
                     )
                     Text(
                         text = "${batch.items.size} item(s) · ${ShareStagingHelper.formatBytes(totalBytes)}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = YvMuted
+                        color = colors.muted
                     )
                 }
             }
 
-            HorizontalDivider(color = YvBorder)
+            HorizontalDivider(color = colors.border)
 
             LazyColumn(
                 modifier = Modifier
@@ -319,8 +329,8 @@ fun ShareReviewBottomSheet(
                 items(batch.items, key = { it.id }) { item ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = YvBackground,
-                        border = BorderStroke(1.dp, YvBorder)
+                        color = colors.background,
+                        border = BorderStroke(1.dp, colors.border)
                     ) {
                         Row(
                             modifier = Modifier
@@ -340,7 +350,7 @@ fun ShareReviewBottomSheet(
                                 Text(
                                     text = item.displayName,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = YvInk,
+                                    color = colors.ink,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -348,7 +358,7 @@ fun ShareReviewBottomSheet(
                                     text = item.previewSnippet?.let { "\"$it\"" }
                                         ?: ShareStagingHelper.formatBytes(item.sizeBytes),
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = YvMuted,
+                                    color = colors.muted,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -360,7 +370,7 @@ fun ShareReviewBottomSheet(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Remove ${item.displayName}",
-                                    tint = YvMuted,
+                                    tint = colors.muted,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -372,8 +382,8 @@ fun ShareReviewBottomSheet(
             if (batch.items.size >= 2) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = YvSoftAccent,
-                    border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.25f))
+                    color = colors.softAccent,
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.25f))
                 ) {
                     Row(
                         modifier = Modifier
@@ -385,18 +395,18 @@ fun ShareReviewBottomSheet(
                         Icon(
                             imageVector = Icons.Default.FolderZip,
                             contentDescription = null,
-                            tint = YvPrimaryDark
+                            tint = colors.primaryDark
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = stringResource(R.string.review_bundle_zip_title),
                                 style = MaterialTheme.typography.titleSmall,
-                                color = YvPrimaryDark
+                                color = colors.primaryDark
                             )
                             Text(
                                 text = stringResource(R.string.review_bundle_zip_subtitle, batch.items.size),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = YvMuted
+                                color = colors.muted
                             )
                         }
                         Switch(
@@ -405,7 +415,7 @@ fun ShareReviewBottomSheet(
                             modifier = Modifier.testTag("bundle_zip_switch"),
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
-                                checkedTrackColor = YvPrimary
+                                checkedTrackColor = colors.primary
                             )
                         )
                     }
@@ -423,9 +433,9 @@ fun ShareReviewBottomSheet(
                         .height(48.dp)
                         .testTag("review_cancel_button"),
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, YvBorder)
+                    border = BorderStroke(1.dp, colors.border)
                 ) {
-                    Text(stringResource(R.string.review_cancel_btn), color = YvInk)
+                    Text(stringResource(R.string.review_cancel_btn), color = colors.ink)
                 }
 
                 Button(
@@ -436,7 +446,7 @@ fun ShareReviewBottomSheet(
                         .height(48.dp)
                         .testTag("review_confirm_send_button"),
                     shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
                 ) {
                     if (isBundlingZip) {
                         CircularProgressIndicator(
@@ -476,6 +486,7 @@ fun WhatsAppBlobBottomSheet(
     onConfirmSend: () -> Unit,
     onClearAll: () -> Unit
 ) {
+    val colors = YvTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -513,7 +524,7 @@ fun WhatsAppBlobBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onAddMore,
         sheetState = sheetState,
-        containerColor = YvSurface,
+        containerColor = colors.surface,
         shape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
     ) {
         Column(
@@ -542,17 +553,17 @@ fun WhatsAppBlobBottomSheet(
                             stringResource(R.string.wa_bridge_unpaired_title)
                         },
                         style = MaterialTheme.typography.titleLarge,
-                        color = YvInk
+                        color = colors.ink
                     )
                     Text(
                         text = "${captures.size} file(s) ready · ${ShareStagingHelper.formatBytes(totalBytes)}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = YvMuted
+                        color = colors.muted
                     )
                 }
             }
 
-            HorizontalDivider(color = YvBorder)
+            HorizontalDivider(color = colors.border)
 
             LazyColumn(
                 modifier = Modifier
@@ -563,8 +574,8 @@ fun WhatsAppBlobBottomSheet(
                 items(captures, key = { it.id }) { capture ->
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = YvBackground,
-                        border = BorderStroke(1.dp, YvBorder)
+                        color = colors.background,
+                        border = BorderStroke(1.dp, colors.border)
                     ) {
                         Row(
                             modifier = Modifier
@@ -584,14 +595,14 @@ fun WhatsAppBlobBottomSheet(
                                 Text(
                                     text = capture.fileName,
                                     style = MaterialTheme.typography.titleSmall,
-                                    color = YvInk,
+                                    color = colors.ink,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = "Account ${capture.accountIndex} · ${ShareStagingHelper.formatBytes(capture.sizeBytes)}",
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = YvMuted,
+                                    color = colors.muted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -607,7 +618,7 @@ fun WhatsAppBlobBottomSheet(
                                 Icon(
                                     imageVector = Icons.Default.Download,
                                     contentDescription = "Save ${capture.fileName} to device",
-                                    tint = YvPrimaryDark,
+                                    tint = colors.primaryDark,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -618,7 +629,7 @@ fun WhatsAppBlobBottomSheet(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Remove ${capture.fileName}",
-                                    tint = YvMuted,
+                                    tint = colors.muted,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -630,8 +641,8 @@ fun WhatsAppBlobBottomSheet(
             if (captures.size >= 2) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = YvSoftAccent,
-                    border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.25f))
+                    color = colors.softAccent,
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.25f))
                 ) {
                     Row(
                         modifier = Modifier
@@ -643,18 +654,18 @@ fun WhatsAppBlobBottomSheet(
                         Icon(
                             imageVector = Icons.Default.FolderZip,
                             contentDescription = null,
-                            tint = YvPrimaryDark
+                            tint = colors.primaryDark
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = stringResource(R.string.review_bundle_zip_title),
                                 style = MaterialTheme.typography.titleSmall,
-                                color = YvPrimaryDark
+                                color = colors.primaryDark
                             )
                             Text(
                                 text = stringResource(R.string.review_bundle_zip_subtitle, captures.size),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = YvMuted
+                                color = colors.muted
                             )
                         }
                         Switch(
@@ -663,7 +674,7 @@ fun WhatsAppBlobBottomSheet(
                             modifier = Modifier.testTag("wa_bundle_zip_switch"),
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
-                                checkedTrackColor = YvPrimary
+                                checkedTrackColor = colors.primary
                             )
                         )
                     }
@@ -672,8 +683,8 @@ fun WhatsAppBlobBottomSheet(
 
             Surface(
                 shape = RoundedCornerShape(10.dp),
-                color = YvBackground,
-                border = BorderStroke(1.dp, YvBorder)
+                color = colors.background,
+                border = BorderStroke(1.dp, colors.border)
             ) {
                 Row(
                     modifier = Modifier
@@ -685,7 +696,7 @@ fun WhatsAppBlobBottomSheet(
                     Text(
                         text = stringResource(R.string.wa_bridge_auto_send),
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                        color = YvInk,
+                        color = colors.ink,
                         modifier = Modifier.weight(1f)
                     )
                     Switch(
@@ -694,7 +705,7 @@ fun WhatsAppBlobBottomSheet(
                         modifier = Modifier.testTag("wa_auto_send_switch"),
                         colors = SwitchDefaults.colors(
                             checkedThumbColor = Color.White,
-                            checkedTrackColor = YvPrimary
+                            checkedTrackColor = colors.primary
                         )
                     )
                 }
@@ -711,9 +722,9 @@ fun WhatsAppBlobBottomSheet(
                         .height(48.dp)
                         .testTag("wa_bridge_clear_button"),
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, YvBorder)
+                    border = BorderStroke(1.dp, colors.border)
                 ) {
-                    Text(stringResource(R.string.wa_bridge_save_skip), color = YvInk)
+                    Text(stringResource(R.string.wa_bridge_save_skip), color = colors.ink)
                 }
 
                 OutlinedButton(
@@ -723,9 +734,9 @@ fun WhatsAppBlobBottomSheet(
                         .height(48.dp)
                         .testTag("wa_bridge_add_more_button"),
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, YvPrimary)
+                    border = BorderStroke(1.dp, colors.primary)
                 ) {
-                    Text(stringResource(R.string.wa_bridge_add_more), color = YvPrimaryDark)
+                    Text(stringResource(R.string.wa_bridge_add_more), color = colors.primaryDark)
                 }
 
                 Button(
@@ -736,7 +747,7 @@ fun WhatsAppBlobBottomSheet(
                         .height(48.dp)
                         .testTag("wa_bridge_upload_button"),
                     shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
                 ) {
                     if (isBundlingZip) {
                         CircularProgressIndicator(
@@ -771,6 +782,7 @@ fun WhatsAppChatSelectSheet(
     onConfirmSelected: (selected: List<ChatSelectableItem>, bundleAsZip: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colors = YvTheme.colors
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val hasValidPin = PinParser.isValidPin(activePin)
     var selectedIds by remember {
@@ -806,7 +818,7 @@ fun WhatsAppChatSelectSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = YvSurface,
+        containerColor = colors.surface,
         shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
         dragHandle = null
     ) {
@@ -834,14 +846,14 @@ fun WhatsAppChatSelectSheet(
                     Text(
                         text = stringResource(R.string.wa_select_sheet_title),
                         style = MaterialTheme.typography.titleLarge,
-                        color = YvInk,
+                        color = colors.ink,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${items.size} found in chat · pick any",
                         style = MaterialTheme.typography.bodySmall,
-                        color = YvMuted,
+                        color = colors.muted,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -850,13 +862,13 @@ fun WhatsAppChatSelectSheet(
                 if (selectedItems.isNotEmpty()) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
-                        color = YvSoftAccent,
-                        border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.35f))
+                        color = colors.softAccent,
+                        border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f))
                     ) {
                         Text(
                             text = "${selectedItems.size} selected",
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = YvPrimaryDark,
+                            color = colors.primaryDark,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
@@ -869,7 +881,7 @@ fun WhatsAppChatSelectSheet(
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = stringResource(R.string.review_cancel_btn),
-                        tint = YvMuted
+                        tint = colors.muted
                     )
                 }
             }
@@ -890,8 +902,8 @@ fun WhatsAppChatSelectSheet(
                                     .clip(RoundedCornerShape(18.dp))
                                     .clickable { activeFilter = filter },
                                 shape = RoundedCornerShape(18.dp),
-                                color = if (isSelected) YvPrimary else YvBackground,
-                                border = BorderStroke(1.dp, if (isSelected) YvPrimaryDark else YvBorder)
+                                color = if (isSelected) colors.primary else colors.background,
+                                border = BorderStroke(1.dp, if (isSelected) colors.primaryDark else colors.border)
                             ) {
                                 Box(
                                     modifier = Modifier.padding(horizontal = 14.dp),
@@ -902,7 +914,7 @@ fun WhatsAppChatSelectSheet(
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
                                         ),
-                                        color = if (isSelected) Color.White else YvInk
+                                        color = if (isSelected) Color.White else colors.ink
                                     )
                                 }
                             }
@@ -923,8 +935,8 @@ fun WhatsAppChatSelectSheet(
                             .clickable(onClick = onScanOlder)
                             .testTag("wa_scan_older_button"),
                         shape = RoundedCornerShape(8.dp),
-                        color = YvBackground,
-                        border = BorderStroke(1.dp, YvBorder)
+                        color = colors.background,
+                        border = BorderStroke(1.dp, colors.border)
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 12.dp),
@@ -934,14 +946,14 @@ fun WhatsAppChatSelectSheet(
                             Icon(
                                 imageVector = Icons.Default.History,
                                 contentDescription = null,
-                                tint = YvPrimaryDark,
+                                tint = colors.primaryDark,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Load Older",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = YvPrimaryDark,
+                                color = colors.primaryDark,
                                 maxLines = 1
                             )
                         }
@@ -961,10 +973,10 @@ fun WhatsAppChatSelectSheet(
                             }
                             .testTag("wa_select_all_toggle"),
                         shape = RoundedCornerShape(8.dp),
-                        color = if (allVisibleSelected) YvSoftAccent else YvBackground,
+                        color = if (allVisibleSelected) colors.softAccent else colors.background,
                         border = BorderStroke(
                             1.dp,
-                            if (allVisibleSelected) YvPrimary else YvBorder
+                            if (allVisibleSelected) colors.primary else colors.border
                         )
                     ) {
                         Row(
@@ -975,14 +987,14 @@ fun WhatsAppChatSelectSheet(
                             Icon(
                                 imageVector = Icons.Default.DoneAll,
                                 contentDescription = null,
-                                tint = YvPrimaryDark,
+                                tint = colors.primaryDark,
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (allVisibleSelected) "Clear Visible" else "Select All",
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = YvPrimaryDark,
+                                color = colors.primaryDark,
                                 maxLines = 1
                             )
                         }
@@ -990,7 +1002,7 @@ fun WhatsAppChatSelectSheet(
                 }
             }
 
-            HorizontalDivider(color = YvBorder)
+            HorizontalDivider(color = colors.border)
 
             // Clean Selectable Item Cards
             LazyColumn(
@@ -1034,10 +1046,10 @@ fun WhatsAppChatSelectSheet(
                                 selectedIds = if (isChecked) selectedIds - item.id else selectedIds + item.id
                             },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (isChecked) YvSoftAccent.copy(alpha = 0.65f) else YvBackground,
+                        color = if (isChecked) colors.softAccent.copy(alpha = 0.65f) else colors.background,
                         border = BorderStroke(
                             width = if (isChecked) 1.5.dp else 1.dp,
-                            color = if (isChecked) YvPrimary else YvBorder
+                            color = if (isChecked) colors.primary else colors.border
                         )
                     ) {
                         Row(
@@ -1062,14 +1074,14 @@ fun WhatsAppChatSelectSheet(
                                     style = MaterialTheme.typography.titleSmall.copy(
                                         fontWeight = FontWeight.SemiBold
                                     ),
-                                    color = YvInk,
+                                    color = colors.ink,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
                                     text = cleanSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = YvMuted,
+                                    color = colors.muted,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -1088,8 +1100,8 @@ fun WhatsAppChatSelectSheet(
             ) {
                 Surface(
                     shape = RoundedCornerShape(10.dp),
-                    color = YvSoftAccent,
-                    border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.25f))
+                    color = colors.softAccent,
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.25f))
                 ) {
                     Row(
                         modifier = Modifier
@@ -1101,18 +1113,18 @@ fun WhatsAppChatSelectSheet(
                         Icon(
                             imageVector = Icons.Default.FolderZip,
                             contentDescription = null,
-                            tint = YvPrimaryDark
+                            tint = colors.primaryDark
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
                                 text = stringResource(R.string.review_bundle_zip_title),
                                 style = MaterialTheme.typography.titleSmall,
-                                color = YvPrimaryDark
+                                color = colors.primaryDark
                             )
                             Text(
                                 text = stringResource(R.string.review_bundle_zip_subtitle, selectedItems.size),
                                 style = MaterialTheme.typography.bodySmall,
-                                color = YvMuted
+                                color = colors.muted
                             )
                         }
                         Switch(
@@ -1120,7 +1132,7 @@ fun WhatsAppChatSelectSheet(
                             onCheckedChange = { bundleAsZip = it },
                             colors = SwitchDefaults.colors(
                                 checkedThumbColor = Color.White,
-                                checkedTrackColor = YvPrimary
+                                checkedTrackColor = colors.primary
                             )
                         )
                     }
@@ -1137,9 +1149,9 @@ fun WhatsAppChatSelectSheet(
                         .weight(1f)
                         .height(48.dp),
                     shape = RoundedCornerShape(8.dp),
-                    border = BorderStroke(1.dp, YvBorder)
+                    border = BorderStroke(1.dp, colors.border)
                 ) {
-                    Text(stringResource(R.string.review_cancel_btn), color = YvInk)
+                    Text(stringResource(R.string.review_cancel_btn), color = colors.ink)
                 }
 
                 Button(
@@ -1156,7 +1168,7 @@ fun WhatsAppChatSelectSheet(
                         .height(48.dp)
                         .testTag("wa_select_send_button"),
                     shape = RoundedCornerShape(8.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
                 ) {
                     Text(
                         text = if (hasValidPin) {

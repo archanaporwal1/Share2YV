@@ -6,6 +6,7 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import `in`.share.yourview.data.AppDatabase
+import `in`.share.yourview.data.AppThemeMode
 import `in`.share.yourview.data.PairingPreferences
 import `in`.share.yourview.data.PendingShareQueue
 import `in`.share.yourview.data.PinParser
@@ -59,6 +60,7 @@ data class ShareUiState(
     val connectionMessage: String? = null,
     val instantShareEnabled: Boolean = true,
     val autoSendWhatsAppDownloads: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM,
     val transferHistory: List<TransferRecordEntity> = emptyList(),
     val stagedBatch: StagedShareBatch? = null,
     val scannedChatItems: List<ChatSelectableItem> = emptyList(),
@@ -119,6 +121,7 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
             connectionMessage = local.connectionMessage,
             instantShareEnabled = prefs.instantShareEnabled,
             autoSendWhatsAppDownloads = prefs.autoSendWhatsAppDownloads,
+            themeMode = prefs.themeMode,
             transferHistory = history,
             stagedBatch = local.stagedBatch,
             scannedChatItems = local.scannedChatItems,
@@ -141,8 +144,9 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
     init {
         startHeartbeatMonitor()
         observePendingShareQueue()
-        UpdateCheckWorker.schedulePeriodic(application)
-        checkForAppUpdate(userInitiated = false)
+        viewModelScope.launch {
+            ShareStagingHelper.cleanupStaleCache(application)
+        }
     }
 
     fun handleUpdateNotificationIntent(intent: Intent?) {
@@ -162,63 +166,26 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun checkForAppUpdate(userInitiated: Boolean = false) {
-        val now = System.currentTimeMillis()
-        if (!userInitiated && now - lastAutoUpdateCheckMs < AUTO_UPDATE_COOLDOWN_MS) {
-            return
-        }
-        if (transientState.value.isCheckingUpdate) return
-        lastAutoUpdateCheckMs = now
-
-        viewModelScope.launch {
-            transientState.update { it.copy(isCheckingUpdate = true) }
-            val result = updateChecker.checkForUpdateResult(preferFresh = userInitiated)
-            when (result) {
-                is UpdateCheckResult.UpdateAvailable -> {
-                    UpdateNotifier.notifyIfNewUpdate(
-                        context = getApplication(),
-                        update = result.info,
-                        forceNotify = userInitiated
-                    )
-                    transientState.update {
-                        it.copy(
-                            isCheckingUpdate = false,
-                            availableUpdate = result.info
-                        )
-                    }
-                }
-                is UpdateCheckResult.UpToDate -> {
-                    transientState.update {
-                        it.copy(
-                            isCheckingUpdate = false,
-                            snackbarMessage = if (userInitiated) {
-                                "Share2YV v${BuildConfig.VERSION_NAME} is up to date."
-                            } else {
-                                it.snackbarMessage
-                            }
-                        )
-                    }
-                }
-                is UpdateCheckResult.Error -> {
-                    transientState.update {
-                        it.copy(
-                            isCheckingUpdate = false,
-                            snackbarMessage = if (userInitiated) result.reason else it.snackbarMessage
-                        )
-                    }
-                }
+        if (!userInitiated) return
+        val opened = UpdateInstaller.openPlayStoreListing(getApplication())
+        showSnackbar(
+            if (opened) {
+                "Opening Share2YV v${BuildConfig.VERSION_NAME} on Google Play…"
+            } else {
+                "Share2YV v${BuildConfig.VERSION_NAME} — updates are managed on Google Play."
             }
-        }
+        )
     }
 
     fun openAppUpdateDownload(update: AppUpdateInfo) {
-        val opened = UpdateInstaller.openUpdateInBrowser(getApplication(), update.apkUrl)
+        val opened = UpdateInstaller.openPlayStoreListing(getApplication())
         transientState.update {
             it.copy(
                 availableUpdate = null,
                 snackbarMessage = if (opened) {
-                    "Opening Share2YV v${update.versionName} download in browser…"
+                    "Opening Share2YV on Google Play…"
                 } else {
-                    "Unable to open update link in browser."
+                    "Unable to open Google Play listing."
                 }
             )
         }
@@ -226,6 +193,28 @@ class ShareViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissAppUpdateDialog() {
         transientState.update { it.copy(availableUpdate = null) }
+    }
+
+    fun toggleDarkMode(currentlyDark: Boolean) {
+        val target = if (currentlyDark) AppThemeMode.LIGHT else AppThemeMode.DARK
+        viewModelScope.launch {
+            pinStore.setThemeMode(target)
+        }
+    }
+
+    fun unpairPin() {
+        viewModelScope.launch {
+            pinStore.clearActivePin()
+            transientState.update {
+                it.copy(
+                    pinInput = "",
+                    pinInputInitialized = true,
+                    connectionState = ConnectionState.DISCONNECTED,
+                    connectionMessage = null,
+                    snackbarMessage = "Desktop PIN unpaired."
+                )
+            }
+        }
     }
 
     override fun onCleared() {

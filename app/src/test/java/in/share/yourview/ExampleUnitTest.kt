@@ -236,4 +236,35 @@ class ExampleUnitTest {
             )
         )
     }
+
+    @Test
+    fun `theme mode enum parses stored values safely`() {
+        assertEquals(
+            `in`.share.yourview.data.AppThemeMode.DARK,
+            `in`.share.yourview.data.AppThemeMode.fromStored("DARK")
+        )
+        assertEquals(
+            `in`.share.yourview.data.AppThemeMode.LIGHT,
+            `in`.share.yourview.data.AppThemeMode.fromStored("light")
+        )
+        assertEquals(
+            `in`.share.yourview.data.AppThemeMode.SYSTEM,
+            `in`.share.yourview.data.AppThemeMode.fromStored(null)
+        )
+        assertEquals(
+            `in`.share.yourview.data.AppThemeMode.SYSTEM,
+            `in`.share.yourview.data.AppThemeMode.fromStored("unknown")
+        )
+    }
+
+    @Test
+    fun `sanitizeFileName enforces safe characters and preserves extension under length cap`() {
+        val cleaned = `in`.share.yourview.data.ShareStagingHelper.sanitizeFileName("report:Q4/2026*?.pdf")
+        assertEquals("report_Q4_2026__.pdf", cleaned)
+
+        val longName = "a".repeat(220) + ".docx"
+        val truncated = `in`.share.yourview.data.ShareStagingHelper.sanitizeFileName(longName)
+        assertTrue(truncated.length <= 140)
+        assertTrue(truncated.endsWith(".docx"))
+    }
 }

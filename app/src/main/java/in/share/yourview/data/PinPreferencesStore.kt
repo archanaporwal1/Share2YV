@@ -22,16 +22,28 @@ import javax.crypto.spec.GCMParameterSpec
 
 private val Context.pinDataStore: DataStore<Preferences> by preferencesDataStore(name = "share2yv_pin_vault")
 
+enum class AppThemeMode {
+    SYSTEM,
+    LIGHT,
+    DARK;
+
+    companion object {
+        fun fromStored(raw: String?): AppThemeMode =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: SYSTEM
+    }
+}
+
 data class PairingPreferences(
     val activePin: String = "",
     val recentPins: List<String> = emptyList(),
     val instantShareEnabled: Boolean = true,
-    val autoSendWhatsAppDownloads: Boolean = true
+    val autoSendWhatsAppDownloads: Boolean = true,
+    val themeMode: AppThemeMode = AppThemeMode.SYSTEM
 )
 
 /**
- * Stores the active Desktop PIN, last 3 used PINs, and instant-bridge toggles in DataStore Preferences,
- * encrypted with a hardware-backed AES-256-GCM key in AndroidKeyStore.
+ * Stores the active Desktop PIN, last 3 used PINs, instant-bridge toggles, and Light/Dark theme
+ * preference in DataStore Preferences, with PINs encrypted via AndroidKeyStore AES-256-GCM.
  */
 class PinPreferencesStore(private val context: Context) {
 
@@ -40,6 +52,7 @@ class PinPreferencesStore(private val context: Context) {
         val RECENT_PINS_ENC = stringPreferencesKey("recent_pins_enc")
         val INSTANT_SHARE = booleanPreferencesKey("instant_share_enabled")
         val AUTO_SEND_WA = booleanPreferencesKey("auto_send_wa_downloads")
+        val THEME_MODE = stringPreferencesKey("app_theme_mode")
     }
 
     val preferencesFlow: Flow<PairingPreferences> = context.pinDataStore.data.map { prefs ->
@@ -48,11 +61,13 @@ class PinPreferencesStore(private val context: Context) {
         val recentPins = parseRecentPins(recentJson)
         val instantShare = prefs[Keys.INSTANT_SHARE] ?: true
         val autoSend = prefs[Keys.AUTO_SEND_WA] ?: true
+        val themeMode = AppThemeMode.fromStored(prefs[Keys.THEME_MODE])
         PairingPreferences(
             activePin = activePin,
             recentPins = recentPins,
             instantShareEnabled = instantShare,
-            autoSendWhatsAppDownloads = autoSend
+            autoSendWhatsAppDownloads = autoSend,
+            themeMode = themeMode
         )
     }
 
@@ -81,6 +96,12 @@ class PinPreferencesStore(private val context: Context) {
     suspend fun setAutoSendWhatsAppDownloads(enabled: Boolean) {
         context.pinDataStore.edit { prefs ->
             prefs[Keys.AUTO_SEND_WA] = enabled
+        }
+    }
+
+    suspend fun setThemeMode(mode: AppThemeMode) {
+        context.pinDataStore.edit { prefs ->
+            prefs[Keys.THEME_MODE] = mode.name
         }
     }
 

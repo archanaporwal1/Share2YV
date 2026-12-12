@@ -98,7 +98,7 @@ class UploadWorker(
     private fun createForegroundInfo(notificationId: Int, fileName: String): ForegroundInfo {
         ensureNotificationChannel()
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_share2yv)
             .setContentTitle(applicationContext.getString(R.string.upload_notification_title))
             .setContentText(fileName)
             .setOngoing(true)

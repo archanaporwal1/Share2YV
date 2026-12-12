@@ -109,7 +109,7 @@ object UpdateNotifier {
         }
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_share2yv)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -117,7 +117,7 @@ object UpdateNotifier {
             .setAutoCancel(true)
             .setContentIntent(contentPendingIntent)
             .addAction(
-                R.drawable.ic_launcher_foreground,
+                R.drawable.ic_stat_share2yv,
                 context.getString(R.string.update_now_btn),
                 downloadPendingIntent
             )

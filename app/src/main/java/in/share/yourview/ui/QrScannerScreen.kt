@@ -69,11 +69,7 @@ import com.google.mlkit.vision.barcode.BarcodeScannerOptions
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.barcode.common.Barcode
 import `in`.share.yourview.R
-import `in`.share.yourview.ui.theme.YvBorder
-import `in`.share.yourview.ui.theme.YvInk
-import `in`.share.yourview.ui.theme.YvPrimary
-import `in`.share.yourview.ui.theme.YvSoftAccent
-import `in`.share.yourview.ui.theme.YvSurface
+import `in`.share.yourview.ui.theme.YvTheme
 
 @Composable
 fun QrScannerScreen(
@@ -82,6 +78,7 @@ fun QrScannerScreen(
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val colors = YvTheme.colors
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -208,15 +205,15 @@ fun QrScannerScreen(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(MaterialTheme.colorScheme.background)
+                    .background(colors.background)
                     .padding(24.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
                     modifier = Modifier.widthIn(max = 420.dp),
                     shape = RoundedCornerShape(8.dp),
-                    color = YvSurface,
-                    border = BorderStroke(1.dp, YvBorder)
+                    color = colors.surface,
+                    border = BorderStroke(1.dp, colors.border)
                 ) {
                     Column(
                         modifier = Modifier.padding(24.dp),
@@ -226,19 +223,19 @@ fun QrScannerScreen(
                         Icon(
                             imageVector = Icons.Default.QrCodeScanner,
                             contentDescription = null,
-                            tint = YvPrimary,
+                            tint = colors.primary,
                             modifier = Modifier.size(44.dp)
                         )
                         Text(
                             text = stringResource(R.string.scanner_permission_title),
                             style = MaterialTheme.typography.headlineSmall,
-                            color = YvInk,
+                            color = colors.ink,
                             textAlign = TextAlign.Center
                         )
                         Text(
                             text = stringResource(R.string.scanner_permission_body),
                             style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = colors.muted,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(4.dp))
@@ -248,7 +245,10 @@ fun QrScannerScreen(
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("grant_camera_permission_button"),
-                            colors = ButtonDefaults.buttonColors(containerColor = YvPrimary)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.primary,
+                                contentColor = colors.onPrimary
+                            )
                         ) {
                             Text(stringResource(R.string.scanner_grant_permission))
                         }
@@ -288,7 +288,7 @@ fun QrScannerScreen(
                 Text(
                     text = stringResource(R.string.scanner_title),
                     style = MaterialTheme.typography.titleLarge,
-                    color = if (hasCameraPermission) Color.White else YvInk
+                    color = if (hasCameraPermission) Color.White else colors.ink
                 )
             }
 
@@ -297,7 +297,7 @@ fun QrScannerScreen(
                 contentDescription = stringResource(R.string.app_name),
                 modifier = Modifier
                     .size(36.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .clip(RoundedCornerShape(8.dp))
             )
         }
 
@@ -315,13 +315,13 @@ fun QrScannerScreen(
                 invalidScanMessage?.let { msg ->
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = MaterialTheme.colorScheme.errorContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error)
+                        color = colors.errorBg,
+                        border = BorderStroke(1.dp, colors.errorInk)
                     ) {
                         Text(
                             text = msg,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            color = colors.errorInk,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
                             textAlign = TextAlign.Center
                         )
@@ -329,13 +329,13 @@ fun QrScannerScreen(
                 }
                 Surface(
                     shape = RoundedCornerShape(6.dp),
-                    color = YvSoftAccent.copy(alpha = 0.95f),
-                    border = BorderStroke(1.dp, YvPrimary.copy(alpha = 0.35f))
+                    color = colors.softAccent.copy(alpha = 0.95f),
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.35f))
                 ) {
                     Text(
                         text = stringResource(R.string.scanner_instruction),
                         style = MaterialTheme.typography.bodyMedium,
-                        color = YvInk,
+                        color = colors.ink,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )
